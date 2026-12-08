@@ -32,7 +32,7 @@ const COMMON_FS_TAGS = new Set([
 
 /**
  * Parses either decimal degrees ("37.7749" / "-122.4194") or ExifTool DMS
- * ("37 deg 46' 29.64\" N") into a signed decimal degree number.
+ * ("37 deg 46' 29.64\" N" or "37° 46' 29.64\" N") into a signed decimal degree number.
  */
 function parseCoordinate(raw: string): number | null {
   const trimmed = raw.trim();
@@ -47,17 +47,17 @@ function parseCoordinate(raw: string): number | null {
     return Number.isFinite(val) ? val : null;
   }
 
-  // ExifTool DMS: `37 deg 46' 29.64" N`
+  // ExifTool DMS: `37 deg 46' 29.64" N` or `37° 46' 29.64" N`
   const dmsMatch = trimmed.match(
-    /(\d+(?:\.\d+)?)\s*deg\s*(\d+(?:\.\d+)?)'\s*(\d+(?:\.\d+)?)"?\s*([NSEW])?/i
+    /(-?\d+(?:\.\d+)?)\s*(?:deg|°)\s*(\d+(?:\.\d+)?)'\s*(\d+(?:\.\d+)?)"?\s*([NSEW])?/i
   );
   if (dmsMatch) {
-    const deg = parseFloat(dmsMatch[1]);
+    const deg = Math.abs(parseFloat(dmsMatch[1]));
     const min = parseFloat(dmsMatch[2]);
     const sec = parseFloat(dmsMatch[3]);
     const dir = dmsMatch[4]?.toUpperCase();
     let val = deg + min / 60 + sec / 3600;
-    if (dir === "S" || dir === "W") val = -val;
+    if (dir === "S" || dir === "W" || dmsMatch[1].startsWith("-")) val = -val;
     return Number.isFinite(val) ? val : null;
   }
 
@@ -66,7 +66,14 @@ function parseCoordinate(raw: string): number | null {
 
 function extractGpsCoordinates(
   results: ScanResult[]
-): { lat: number; lon: number; display: string } | null {
+): { lat: number; lon: number; display: string; mapsUrl: string } | null {
+  const buildResult = (lat: number, lon: number) => ({
+    lat,
+    lon,
+    display: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+    mapsUrl: `https://www.google.com/maps?q=${lat.toFixed(6)},${lon.toFixed(6)}`,
+  });
+
   const latRow = results.find(
     (r) => r.site === "GPSLatitude" || r.site.endsWith(":GPSLatitude")
   );
@@ -86,28 +93,33 @@ function extractGpsCoordinates(
       lon = -Math.abs(lon);
     }
     if (lat !== null && lon !== null) {
-      return {
-        lat,
-        lon,
-        display: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-      };
+      return buildResult(lat, lon);
     }
   }
 
+  // Handle Composite:GPSPosition or QuickTime:GPSCoordinates (2 or 3 comma/space-separated parts)
   const posRow = results.find(
-    (r) => r.site === "GPSPosition" || r.site.endsWith(":GPSPosition")
+    (r) =>
+      r.site === "GPSPosition" ||
+      r.site.endsWith(":GPSPosition") ||
+      r.site === "GPSCoordinates" ||
+      r.site.endsWith(":GPSCoordinates")
   );
   if (posRow) {
-    const parts = posRow.url.split(",");
-    if (parts.length === 2) {
-      const lat = parseCoordinate(parts[0]);
-      const lon = parseCoordinate(parts[1]);
+    const commaParts = posRow.url.split(",").map((s) => s.trim());
+    if (commaParts.length >= 2) {
+      const lat = parseCoordinate(commaParts[0]);
+      const lon = parseCoordinate(commaParts[1]);
       if (lat !== null && lon !== null) {
-        return {
-          lat,
-          lon,
-          display: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-        };
+        return buildResult(lat, lon);
+      }
+    }
+    const spaceParts = posRow.url.trim().split(/\s+/);
+    if (spaceParts.length >= 2) {
+      const lat = parseCoordinate(spaceParts[0]);
+      const lon = parseCoordinate(spaceParts[1]);
+      if (lat !== null && lon !== null) {
+        return buildResult(lat, lon);
       }
     }
   }
@@ -129,19 +141,32 @@ export function KeyValueTableView({
 
   const gps = useMemo(() => extractGpsCoordinates(results), [results]);
 
+  // Prepend a clickable Google Maps row under GPS whenever coordinates exist
+  const enrichedResults = useMemo(() => {
+    if (!gps) return results;
+    const mapsRow: ScanResult = {
+      id: "__gps_google_maps__",
+      site: "GoogleMapsLink",
+      url: gps.mapsUrl,
+      status: "Metadata",
+      category: "GPS",
+    };
+    return [mapsRow, ...results];
+  }, [results, gps]);
+
   const groups = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const r of results) {
+    for (const r of enrichedResults) {
       if (hideFsTags && COMMON_FS_TAGS.has(r.site)) continue;
       const g = r.category || "General";
       counts.set(g, (counts.get(g) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [results, hideFsTags]);
+  }, [enrichedResults, hideFsTags]);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return results.filter((r) => {
+    return enrichedResults.filter((r) => {
       if (hideFsTags && COMMON_FS_TAGS.has(r.site)) return false;
       const g = r.category || "General";
       if (selectedGroup !== "All" && g !== selectedGroup) return false;
@@ -152,7 +177,7 @@ export function KeyValueTableView({
         g.toLowerCase().includes(q)
       );
     });
-  }, [results, filter, selectedGroup, hideFsTags]);
+  }, [enrichedResults, filter, selectedGroup, hideFsTags]);
 
   const handleCopy = async (id: string, value: string) => {
     try {
@@ -183,29 +208,46 @@ export function KeyValueTableView({
       {/* GPS Coordinates Banner */}
       {gps && (
         <div className="px-3 py-2 rounded-md bg-brand/10 border border-brand/40 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
             <MapPin className="w-4 h-4 text-brand shrink-0" />
-            <div className="min-w-0">
-              <span className="text-[12px] font-medium text-white">
-                GPS Coordinates Detected
-              </span>
-              <span className="ml-2 font-mono text-[12px] text-muted">
-                {gps.display}
-              </span>
-            </div>
+            <span className="text-[12px] font-medium text-white shrink-0">
+              GPS Coordinates Detected
+            </span>
+            <span className="font-mono text-[12px] text-muted shrink-0">
+              {gps.display}
+            </span>
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(gps.mapsUrl)}
+              className="font-mono text-[12px] text-brand hover:underline truncate max-w-[320px]"
+              title={gps.mapsUrl}
+            >
+              {gps.mapsUrl}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              void openExternalUrl(
-                `https://www.google.com/maps/search/?api=1&query=${gps.lat},${gps.lon}`
-              )
-            }
-            className="h-7 px-3 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white flex items-center gap-1.5 shrink-0 transition-colors duration-150"
-          >
-            <span>Open Coordinates in Maps</span>
-            <ExternalLink className="w-3 h-3" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCopy("__gps_banner__", gps.mapsUrl)}
+              title="Copy Google Maps Link"
+              className="h-7 px-2 rounded-md border border-brand/40 text-[12px] text-white hover:bg-brand/20 flex items-center gap-1 transition-colors duration-150"
+            >
+              {copiedId === "__gps_banner__" ? (
+                <Check className="w-3.5 h-3.5 text-found" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>Copy Link</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(gps.mapsUrl)}
+              className="h-7 px-3 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white flex items-center gap-1.5 shrink-0 transition-colors duration-150"
+            >
+              <span>Open in Google Maps</span>
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -328,12 +370,25 @@ export function KeyValueTableView({
                 >
                   {row.site}
                 </span>
-                <span
-                  className="font-mono text-[13px] text-muted truncate"
-                  title={row.url}
-                >
-                  {row.url}
-                </span>
+                {row.url.startsWith("http://") ||
+                row.url.startsWith("https://") ? (
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(row.url)}
+                    title={`Open ${row.url}`}
+                    className="text-left font-mono text-[13px] text-brand hover:underline truncate flex items-center gap-1.5 min-w-0"
+                  >
+                    <span className="truncate">{row.url}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </button>
+                ) : (
+                  <span
+                    className="font-mono text-[13px] text-muted truncate"
+                    title={row.url}
+                  >
+                    {row.url}
+                  </span>
+                )}
                 <div className="flex justify-end">
                   <button
                     type="button"
