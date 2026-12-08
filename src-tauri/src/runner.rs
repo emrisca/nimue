@@ -4,9 +4,10 @@ use crate::models::{
 };
 use crate::parser::parse_output_line;
 use crate::registry::split_command_string;
-use crate::storage::{load_tools, save_scan};
+use crate::storage::{load_tools, save_scan, temp_scans_root};
 use chrono::Utc;
 use std::collections::HashMap;
+use std::fs;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -88,8 +89,14 @@ pub async fn run_tool_scan(
     let started_at = Utc::now().to_rfc3339();
     let start_instant = Instant::now();
 
+    // Run each CLI tool inside an isolated ephemeral working directory so tools
+    // never leave stray .txt/.csv/.json artifacts in the workspace or $HOME.
+    let scan_tmp_dir = temp_scans_root().join(&scan_id);
+    let _ = fs::create_dir_all(&scan_tmp_dir);
+
     let mut cmd = Command::new(&program);
     cmd.args(&full_args)
+        .current_dir(&scan_tmp_dir)
         .env("PATH", build_enriched_path())
         .env("PYTHONUNBUFFERED", "1")
         .stdout(Stdio::piped())
@@ -97,6 +104,7 @@ pub async fn run_tool_scan(
         .kill_on_drop(true);
 
     let mut child = cmd.spawn().map_err(|e| {
+        let _ = fs::remove_dir_all(&scan_tmp_dir);
         format!(
             "Failed to launch '{}' ({}): {}. Check the tool path in Settings.",
             tool.name, program, e
@@ -236,6 +244,9 @@ pub async fn run_tool_scan(
         let _ = tokio::time::timeout(Duration::from_secs(2), stderr_task).await;
 
         cancel_map.lock().await.remove(&scan_id_bg);
+
+        // Always remove the ephemeral working directory once the subprocess exits
+        let _ = fs::remove_dir_all(&scan_tmp_dir);
 
         let duration_ms = start_instant.elapsed().as_millis() as u64;
         let completed_at = Utc::now().to_rfc3339();

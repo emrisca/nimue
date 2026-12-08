@@ -100,6 +100,7 @@ interface NimueState {
   refreshHistory: () => Promise<void>;
   loadHistoryRecord: (scanId: string) => Promise<void>;
   deleteHistoryRecord: (scanId: string) => Promise<void>;
+  clearAllHistory: () => Promise<void>;
   clearSelectedHistory: () => void;
 
   saveToolConfig: (tool: ToolDefinition) => Promise<void>;
@@ -202,6 +203,15 @@ export const useNimueStore = create<NimueState>((set, get) => ({
       history: s.history.filter((h) => h.id !== scanId),
       selectedHistoryRecord: currentSelected?.id === scanId ? null : currentSelected,
     }));
+  },
+
+  clearAllHistory: async () => {
+    if (!tauri.isTauriRuntime()) {
+      set({ history: [], selectedHistoryRecord: null });
+      return;
+    }
+    await tauri.clearScanHistory();
+    set({ history: [], selectedHistoryRecord: null });
   },
 
   clearSelectedHistory: () => set({ selectedHistoryRecord: null }),

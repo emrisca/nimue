@@ -22,6 +22,7 @@ export function HistoryView() {
     refreshHistory,
     loadHistoryRecord,
     deleteHistoryRecord,
+    clearAllHistory,
     clearSelectedHistory,
   } = useNimueStore();
 
@@ -124,16 +125,28 @@ export function HistoryView() {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void refreshHistory()}
-          className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${historyLoading ? "animate-spin" : ""}`}
-          />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {history.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void clearAllHistory()}
+              className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-high hover:border-high/40 hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear All</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void refreshHistory()}
+            className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${historyLoading ? "animate-spin" : ""}`}
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-3 overflow-hidden">

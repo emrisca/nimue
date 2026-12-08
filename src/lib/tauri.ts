@@ -70,6 +70,10 @@ export async function deleteScanRecord(scanId: string): Promise<void> {
   return invoke<void>("delete_scan_record", { scanId });
 }
 
+export async function clearScanHistory(): Promise<number> {
+  return invoke<number>("clear_scan_history");
+}
+
 export async function getAppDataPath(): Promise<string> {
   return invoke<string>("get_app_data_path");
 }

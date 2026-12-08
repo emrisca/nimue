@@ -1,8 +1,20 @@
 use crate::models::{ScanRecord, ScanSummary, ToolDefinition};
 use crate::registry::default_tools;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+
+/// Bump whenever built-in tool defaults (flags, default_args, parser) change
+/// so existing `tools.json` files reconcile automatically while preserving
+/// user-configured executable paths and custom tools.
+const TOOLS_SCHEMA_VERSION: u32 = 2;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ToolsConfigFile {
+    schema_version: u32,
+    tools: Vec<ToolDefinition>,
+}
 
 fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -23,6 +35,18 @@ fn tools_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_root(app)?.join("tools.json"))
 }
 
+pub fn temp_scans_root() -> PathBuf {
+    std::env::temp_dir().join("nimue-scans")
+}
+
+/// Cleans up any leftover ephemeral scan working directories from a prior crash.
+pub fn cleanup_stale_temp_dirs() {
+    let root = temp_scans_root();
+    if root.exists() {
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
 pub fn load_tools(app: &AppHandle) -> Result<Vec<ToolDefinition>, String> {
     let path = tools_file(app)?;
     if !path.exists() {
@@ -32,45 +56,63 @@ pub fn load_tools(app: &AppHandle) -> Result<Vec<ToolDefinition>, String> {
     }
 
     let raw = fs::read_to_string(&path).map_err(|e| format!("Failed to read tools.json: {e}"))?;
-    let mut tools: Vec<ToolDefinition> =
-        serde_json::from_str(&raw).map_err(|e| format!("Failed to parse tools.json: {e}"))?;
 
-    // Ensure built-in tools exist if tools.json is empty
+    // Support both the versioned ToolsConfigFile format and legacy bare-array format
+    let (mut schema_version, mut tools) =
+        if let Ok(cfg) = serde_json::from_str::<ToolsConfigFile>(&raw) {
+            (cfg.schema_version, cfg.tools)
+        } else if let Ok(legacy) = serde_json::from_str::<Vec<ToolDefinition>>(&raw) {
+            (1, legacy)
+        } else {
+            // Corrupted tools.json — reset cleanly to defaults
+            let defaults = default_tools();
+            save_tools(app, &defaults)?;
+            return Ok(defaults);
+        };
+
     if tools.is_empty() {
         tools = default_tools();
         save_tools(app, &tools)?;
         return Ok(tools);
     }
 
-    // Migrate deprecated Sherlock <0.16 flags (--no-txt, --tor) from older tools.json files
-    let mut migrated = false;
-    for tool in &mut tools {
-        if tool.id == "sherlock" {
-            if tool.default_args.iter().any(|a| a == "--no-txt") {
-                tool.default_args.retain(|a| a != "--no-txt");
-                if !tool.default_args.iter().any(|a| a == "--no-color") {
-                    tool.default_args.push("--no-color".to_string());
+    // Automatically reconcile built-in tools when the schema version advances,
+    // preserving the user's custom executable path and any custom-registered tools.
+    if schema_version < TOOLS_SCHEMA_VERSION {
+        let builtins = default_tools();
+        for builtin in builtins {
+            if let Some(existing) = tools.iter_mut().find(|t| t.id == builtin.id) {
+                let user_executable = existing.executable.clone();
+                *existing = builtin;
+                if !user_executable.trim().is_empty() {
+                    existing.executable = user_executable;
                 }
-                migrated = true;
-            }
-            if tool.supported_flags.iter().any(|f| f.flag == "--tor") {
-                if let Some(default_sherlock) = default_tools().into_iter().find(|t| t.id == "sherlock") {
-                    tool.supported_flags = default_sherlock.supported_flags;
-                    migrated = true;
-                }
+            } else {
+                tools.push(builtin);
             }
         }
-    }
-    if migrated {
-        let _ = save_tools(app, &tools);
+        schema_version = TOOLS_SCHEMA_VERSION;
+        let _ = save_tools_with_version(app, &tools, schema_version);
     }
 
     Ok(tools)
 }
 
 pub fn save_tools(app: &AppHandle, tools: &[ToolDefinition]) -> Result<(), String> {
+    save_tools_with_version(app, tools, TOOLS_SCHEMA_VERSION)
+}
+
+fn save_tools_with_version(
+    app: &AppHandle,
+    tools: &[ToolDefinition],
+    schema_version: u32,
+) -> Result<(), String> {
     let path = tools_file(app)?;
-    let serialized = serde_json::to_string_pretty(tools)
+    let payload = ToolsConfigFile {
+        schema_version,
+        tools: tools.to_vec(),
+    };
+    let serialized = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("Failed to serialize tools: {e}"))?;
     fs::write(&path, serialized).map_err(|e| format!("Failed to write tools.json: {e}"))?;
     Ok(())
@@ -94,9 +136,14 @@ pub fn list_scans(app: &AppHandle) -> Result<Vec<ScanSummary>, String> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(record) = serde_json::from_str::<ScanRecord>(&raw) {
-                summaries.push(ScanSummary::from(&record));
+        match fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<ScanRecord>(&raw).ok())
+        {
+            Some(record) => summaries.push(ScanSummary::from(&record)),
+            None => {
+                // Remove corrupted/unreadable scan JSON so history stays clean
+                let _ = fs::remove_file(&path);
             }
         }
     }
@@ -119,6 +166,20 @@ pub fn delete_scan(app: &AppHandle, scan_id: &str) -> Result<(), String> {
         fs::remove_file(&path).map_err(|e| format!("Failed to delete scan: {e}"))?;
     }
     Ok(())
+}
+
+pub fn clear_all_scans(app: &AppHandle) -> Result<usize, String> {
+    let dir = scans_dir(app)?;
+    let mut removed = 0usize;
+    let entries = fs::read_dir(&dir).map_err(|e| format!("Failed to read scans dir: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("json") && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 pub fn get_data_directory(app: &AppHandle) -> Result<String, String> {

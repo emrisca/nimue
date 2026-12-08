@@ -6,7 +6,7 @@ mod storage;
 
 use models::{ScanRecord, ScanSummary, ToolDefinition};
 use runner::{cancel_scan, run_tool_scan, test_tool_connection, RunnerState};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, RunEvent};
 
 #[tauri::command]
 fn list_tools(app: AppHandle) -> Result<Vec<ToolDefinition>, String> {
@@ -59,13 +59,21 @@ fn delete_scan_record(app: AppHandle, scan_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn clear_scan_history(app: AppHandle) -> Result<usize, String> {
+    storage::clear_all_scans(&app)
+}
+
+#[tauri::command]
 fn get_app_data_path(app: AppHandle) -> Result<String, String> {
     storage::get_data_directory(&app)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // Clean any orphaned temp scan directories from a previous crash
+    storage::cleanup_stale_temp_dirs();
+
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -81,8 +89,23 @@ pub fn run() {
             list_scan_history,
             get_scan_record,
             delete_scan_record,
+            clear_scan_history,
             get_app_data_path,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Nimue");
+        .build(tauri::generate_context!())
+        .expect("error while building Nimue");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            // Terminate any active scans and remove temp scan directories on app exit
+            if let Some(state) = app_handle.try_state::<RunnerState>() {
+                if let Ok(mut senders) = state.cancel_senders.try_lock() {
+                    for (_, tx) in senders.drain() {
+                        let _ = tx.send(());
+                    }
+                }
+            }
+            storage::cleanup_stale_temp_dirs();
+        }
+    });
 }
