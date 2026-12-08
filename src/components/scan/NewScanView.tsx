@@ -5,16 +5,25 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  FileUp,
+  FolderOpen,
   Loader2,
   Play,
   SlidersHorizontal,
   Square,
+  X,
   XCircle,
 } from "lucide-react";
 import { useNimueStore } from "../../store/useNimueStore";
 import { formatDuration, parseExtraArgs } from "../../lib/format";
-import { ResultsTable } from "./ResultsTable";
+import { pickTargetFiles, subscribeFileDrop } from "../../lib/tauri";
+import { ResultPanel } from "./ResultPanel";
 import { TerminalDrawer } from "./TerminalDrawer";
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
 
 export function NewScanView() {
   const {
@@ -25,8 +34,10 @@ export function NewScanView() {
     scanStartedAt,
     scanDurationMs,
     scanError,
+    activeScanId,
     activeTarget,
     activeToolName,
+    activeResultView,
     results,
     logs,
     terminalOpen,
@@ -41,7 +52,11 @@ export function NewScanView() {
     [tools, selectedToolId]
   );
 
+  const isFileTool = selectedTool?.input_type === "file";
+
   const [target, setTarget] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [flagValues, setFlagValues] = useState<
     Record<string, boolean | number | string>
@@ -66,6 +81,39 @@ export function NewScanView() {
     setFlagValues(defaults);
   }, [selectedTool]);
 
+  // Native Tauri drag-and-drop for file-input tools (e.g. ExifTool)
+  useEffect(() => {
+    if (!isFileTool) {
+      setDragActive(false);
+      return;
+    }
+    let mounted = true;
+    let unlisten: (() => void) | null = null;
+
+    void subscribeFileDrop({
+      onEnter: () => mounted && setDragActive(true),
+      onLeave: () => mounted && setDragActive(false),
+      onDrop: (paths) => {
+        if (!mounted) return;
+        setSelectedFiles((prev) => {
+          const merged = new Set([...prev, ...paths]);
+          return Array.from(merged);
+        });
+      },
+    }).then((fn) => {
+      if (mounted) {
+        unlisten = fn;
+      } else {
+        fn?.();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, [isFileTool]);
+
   // Live elapsed timer
   useEffect(() => {
     if (scanStatus !== "running" || !scanStartedAt) {
@@ -88,7 +136,7 @@ export function NewScanView() {
       const val = flagValues[f.id];
       if (f.kind === "boolean") {
         if (val === true) {
-          args.push(f.flag);
+          args.push(...f.flag.split(/\s+/).filter(Boolean));
         }
       } else if (f.kind === "number") {
         if (val !== "" && val !== undefined && !Number.isNaN(Number(val))) {
@@ -107,18 +155,46 @@ export function NewScanView() {
     return args;
   }, [selectedTool, flagValues, extraFlags]);
 
+  const effectiveTarget = isFileTool
+    ? selectedFiles.join("\n")
+    : target.trim();
+
   const commandPreview = useMemo(() => {
     if (!selectedTool) return "";
     const parts = [
       selectedTool.executable,
       ...selectedTool.default_args,
       ...builtArgs,
-      target.trim() || "<target>",
     ];
+    if (selectedTool.output_file_flag) {
+      parts.push(
+        selectedTool.output_file_flag,
+        `<tmp>/${selectedTool.output_file_name || "report.json"}`
+      );
+    }
+    if (selectedTool.target_flag) {
+      parts.push(selectedTool.target_flag);
+    }
+    if (isFileTool) {
+      parts.push(
+        selectedFiles.length > 0
+          ? selectedFiles.map(basename).join(" ")
+          : "<file_path>"
+      );
+    } else {
+      parts.push(target.trim() || "<target>");
+    }
     return parts.join(" ");
-  }, [selectedTool, builtArgs, target]);
+  }, [selectedTool, builtArgs, isFileTool, selectedFiles, target]);
 
   const isRunning = scanStatus === "running";
+
+  const handleBrowseFiles = async () => {
+    const picked = await pickTargetFiles();
+    if (picked.length > 0) {
+      setSelectedFiles((prev) => Array.from(new Set([...prev, ...picked])));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,13 +203,21 @@ export function NewScanView() {
       await stopScan();
       return;
     }
-    const trimmed = target.trim();
-    if (!trimmed) {
-      inputRef.current?.focus();
+    if (!effectiveTarget) {
+      if (isFileTool) {
+        await handleBrowseFiles();
+      } else {
+        inputRef.current?.focus();
+      }
       return;
     }
-    await startScan(selectedTool.id, trimmed, builtArgs);
+    await startScan(selectedTool.id, effectiveTarget, builtArgs);
   };
+
+  const currentResultView =
+    activeScanId || results.length > 0
+      ? activeResultView
+      : selectedTool?.result_view ?? "url_table";
 
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
@@ -142,10 +226,7 @@ export function NewScanView() {
         data-tauri-drag-region
         className="h-11 px-6 flex items-center justify-between border-b border-border shrink-0 select-none"
       >
-        <div
-          data-tauri-drag-region
-          className="flex items-center gap-3 min-w-0"
-        >
+        <div data-tauri-drag-region className="flex items-center gap-3 min-w-0">
           <h1
             data-tauri-drag-region
             className="text-[15px] font-semibold tracking-tight text-white shrink-0"
@@ -168,9 +249,7 @@ export function NewScanView() {
                 <Clock className="w-3 h-3" />
                 {formatDuration(elapsedMs)}
               </span>
-              <span className="text-white">
-                {results.length} found
-              </span>
+              <span className="text-white">{results.length} items</span>
               {!isRunning && (
                 <button
                   type="button"
@@ -196,33 +275,93 @@ export function NewScanView() {
               disabled={isRunning}
               onChange={(e) => setSelectedToolId(e.target.value)}
               aria-label="Select OSINT tool"
-              className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150"
+              className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150 shrink-0"
             >
               {tools.map((t) => (
-                <option key={t.id} value={t.id} className="bg-sidebar text-white">
+                <option
+                  key={t.id}
+                  value={t.id}
+                  className="bg-sidebar text-white"
+                >
                   {t.name}
                 </option>
               ))}
             </select>
 
-            {/* Target Input */}
-            <input
-              ref={inputRef}
-              type="text"
-              value={target}
-              disabled={isRunning}
-              onChange={(e) => setTarget(e.target.value)}
-              placeholder={
-                selectedTool?.target_placeholder ?? "Enter target identifier..."
-              }
-              className="flex-1 h-9 px-3 rounded-md bg-sidebar border border-border text-[14px] text-white placeholder:text-muted outline-none focus:border-brand disabled:opacity-60 font-mono transition-colors duration-150"
-            />
+            {/* Generalized Input: Text vs File Dropzone */}
+            {isFileTool ? (
+              <div
+                onClick={() => !isRunning && void handleBrowseFiles()}
+                className={`flex-1 min-w-0 min-h-9 px-3 py-1.5 rounded-md border border-dashed flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                  dragActive
+                    ? "border-brand bg-brand/10"
+                    : "border-border-strong bg-sidebar hover:border-brand/60"
+                } ${isRunning ? "opacity-60 pointer-events-none" : ""}`}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <FileUp className="w-4 h-4 text-brand shrink-0" />
+                  {selectedFiles.length === 0 ? (
+                    <span className="text-[13px] text-muted truncate">
+                      {selectedTool?.target_placeholder ||
+                        "Drop file(s) here or click Browse File"}
+                    </span>
+                  ) : (
+                    selectedFiles.map((filePath) => (
+                      <span
+                        key={filePath}
+                        onClick={(e) => e.stopPropagation()}
+                        title={filePath}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-surface border border-border font-mono text-[12px] text-white max-w-[260px]"
+                      >
+                        <span className="truncate">{basename(filePath)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedFiles((prev) =>
+                              prev.filter((p) => p !== filePath)
+                            )
+                          }
+                          className="text-muted hover:text-high shrink-0"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleBrowseFiles();
+                  }}
+                  className="h-6 px-2 rounded-sm border border-border text-[11px] font-medium text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1 shrink-0"
+                >
+                  <FolderOpen className="w-3 h-3" />
+                  <span>Browse</span>
+                </button>
+              </div>
+            ) : (
+              <input
+                ref={inputRef}
+                type="text"
+                value={target}
+                disabled={isRunning}
+                onChange={(e) => setTarget(e.target.value)}
+                placeholder={
+                  selectedTool?.target_placeholder ??
+                  "Enter target identifier..."
+                }
+                className="flex-1 h-9 px-3 rounded-md bg-sidebar border border-border text-[14px] text-white placeholder:text-muted outline-none focus:border-brand disabled:opacity-60 font-mono transition-colors duration-150"
+              />
+            )}
 
             {/* Options Toggle */}
             <button
               type="button"
               onClick={() => setOptionsOpen((v) => !v)}
-              className={`h-9 px-3 rounded-md border text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150 ${
+              className={`h-9 px-3 rounded-md border text-[13px] font-medium flex items-center gap-1.5 shrink-0 transition-colors duration-150 ${
                 optionsOpen
                   ? "bg-white/[0.06] border-border-strong text-white"
                   : "bg-transparent border-border text-muted hover:text-white hover:bg-white/[0.03]"
@@ -241,7 +380,7 @@ export function NewScanView() {
             {isRunning ? (
               <button
                 type="submit"
-                className="h-9 px-4 rounded-md bg-high hover:bg-high/90 text-white text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+                className="h-9 px-4 rounded-md bg-high hover:bg-high/90 text-white text-[13px] font-medium flex items-center gap-1.5 shrink-0 transition-colors duration-150"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 <span>Cancel Scan</span>
@@ -249,8 +388,8 @@ export function NewScanView() {
             ) : (
               <button
                 type="submit"
-                disabled={!target.trim()}
-                className="h-9 px-4 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-40 disabled:pointer-events-none text-white text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+                disabled={!effectiveTarget}
+                className="h-9 px-4 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-40 disabled:pointer-events-none text-white text-[13px] font-medium flex items-center gap-1.5 shrink-0 transition-colors duration-150"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Start Scan</span>
@@ -336,7 +475,7 @@ export function NewScanView() {
                     disabled={isRunning}
                     value={extraFlags}
                     onChange={(e) => setExtraFlags(e.target.value)}
-                    placeholder="--verbose --local"
+                    placeholder="--verbose"
                     className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
                   />
                 </div>
@@ -372,14 +511,17 @@ export function NewScanView() {
           </div>
         )}
 
-        {/* Live Results Table */}
-        <ResultsTable
+        {/* Generalized Results Panel */}
+        <ResultPanel
+          resultView={currentResultView}
           results={results}
-          target={activeTarget || target}
+          target={activeTarget || effectiveTarget}
           toolName={activeToolName || selectedTool?.name || "scan"}
           emptyMessage={
             isRunning
-              ? `Scanning "${activeTarget}" with ${activeToolName}... Matches will stream here in real time.`
+              ? `Running ${activeToolName} on "${basename(activeTarget)}"...`
+              : isFileTool
+              ? "Drop or select a local file above and click Start Scan."
               : "Enter a target above and press Enter or Start Scan."
           }
         />

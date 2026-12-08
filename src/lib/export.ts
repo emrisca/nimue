@@ -11,9 +11,14 @@ function escapeCsvField(value: string): string {
 }
 
 export function resultsToCsv(results: ScanResult[]): string {
-  const header = ["site", "url", "status"].join(",");
+  const header = ["category", "site", "value_or_url", "status"].join(",");
   const rows = results.map((r) =>
-    [escapeCsvField(r.site), escapeCsvField(r.url), escapeCsvField(r.status)].join(",")
+    [
+      escapeCsvField(r.category ?? ""),
+      escapeCsvField(r.site),
+      escapeCsvField(r.url),
+      escapeCsvField(r.status),
+    ].join(",")
   );
   return [header, ...rows].join("\n");
 }
@@ -28,7 +33,12 @@ export function resultsToJson(
       tool: meta.toolName,
       exported_at: meta.exportedAt,
       count: results.length,
-      results: results.map(({ site, url, status }) => ({ site, url, status })),
+      results: results.map(({ category, site, url, status }) => ({
+        ...(category ? { category } : {}),
+        site,
+        url,
+        status,
+      })),
     },
     null,
     2

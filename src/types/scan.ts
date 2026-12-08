@@ -1,3 +1,5 @@
+import type { ResultView } from "./tool";
+
 export type ScanStatus = "running" | "completed" | "canceled" | "failed";
 
 export interface ScanResult {
@@ -5,6 +7,7 @@ export interface ScanResult {
   site: string;
   url: string;
   status: string;
+  category?: string | null;
   metadata?: string | null;
 }
 
@@ -18,6 +21,7 @@ export interface ScanRecord {
   id: string;
   tool_id: string;
   tool_name: string;
+  result_view: ResultView;
   target: string;
   args: string[];
   status: ScanStatus;
@@ -34,6 +38,7 @@ export interface ScanSummary {
   id: string;
   tool_id: string;
   tool_name: string;
+  result_view: ResultView;
   target: string;
   status: ScanStatus;
   started_at: string;

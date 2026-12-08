@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ToolDefinition } from "../types/tool";
+import type { ResultView, ToolDefinition } from "../types/tool";
 import type { LogEntry, ScanRecord, ScanResult, ScanStatus, ScanSummary } from "../types/scan";
 import * as tauri from "../lib/tauri";
 
@@ -10,6 +10,8 @@ const FALLBACK_SHERLOCK: ToolDefinition = {
   name: "Sherlock",
   description: "Hunt down social media accounts by username across 400+ social networks.",
   executable: "sherlock",
+  input_type: "text",
+  result_view: "url_table",
   default_args: ["--print-found", "--no-color"],
   version_args: ["--version"],
   target_placeholder: "Enter username (e.g. johndoe)",
@@ -77,6 +79,7 @@ interface NimueState {
   activeScanId: string | null;
   activeTarget: string;
   activeToolName: string;
+  activeResultView: ResultView;
   scanStatus: ScanStatus | "idle";
   scanStartedAt: number | null;
   scanDurationMs: number | null;
@@ -135,6 +138,7 @@ export const useNimueStore = create<NimueState>((set, get) => ({
   activeScanId: null,
   activeTarget: "",
   activeToolName: "Sherlock",
+  activeResultView: "url_table",
   scanStatus: "idle",
   scanStartedAt: null,
   scanDurationMs: null,
@@ -267,6 +271,7 @@ export const useNimueStore = create<NimueState>((set, get) => ({
     set({
       activeTarget: target,
       activeToolName: tool?.name ?? toolId,
+      activeResultView: tool?.result_view ?? "url_table",
       scanStatus: "running",
       scanStartedAt: Date.now(),
       scanDurationMs: null,

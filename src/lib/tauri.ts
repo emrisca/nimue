@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { ToolDefinition, ToolTestResult } from "../types/tool";
@@ -94,6 +95,41 @@ export async function pickExecutableFile(): Promise<string | null> {
     title: "Select Tool Executable or Python Binary",
   });
   return typeof selected === "string" ? selected : null;
+}
+
+export async function pickTargetFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  const selected = await openDialog({
+    multiple: true,
+    directory: false,
+    title: "Select File(s) to Inspect",
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function subscribeFileDrop(handlers: {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (paths: string[]) => void;
+}): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "over" || event.payload.type === "enter") {
+        handlers.onEnter?.();
+      } else if (event.payload.type === "leave") {
+        handlers.onLeave?.();
+      } else if (event.payload.type === "drop") {
+        handlers.onLeave?.();
+        if (event.payload.paths.length > 0) {
+          handlers.onDrop(event.payload.paths);
+        }
+      }
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function subscribeScanEvents(handlers: {

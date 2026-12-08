@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useNimueStore } from "../../store/useNimueStore";
 import { formatDuration, formatTimestamp } from "../../lib/format";
-import { ResultsTable } from "../scan/ResultsTable";
+import { ResultPanel } from "../scan/ResultPanel";
 import { TerminalDrawer } from "../scan/TerminalDrawer";
 
 export function HistoryView() {
@@ -90,11 +90,12 @@ export function HistoryView() {
             $ {selectedHistoryRecord.tool_id} {selectedHistoryRecord.args.join(" ")}
           </div>
 
-          <ResultsTable
+          <ResultPanel
+            resultView={selectedHistoryRecord.result_view ?? "url_table"}
             results={selectedHistoryRecord.results}
             target={selectedHistoryRecord.target}
             toolName={selectedHistoryRecord.tool_name}
-            emptyMessage="This scan completed with 0 matched profiles."
+            emptyMessage="This scan completed with 0 results."
           />
         </div>
 

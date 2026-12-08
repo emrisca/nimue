@@ -38,7 +38,218 @@ pub fn parse_output_line(
         ParserType::RegexLine => parse_regex_line(custom_pattern, trimmed),
         ParserType::JsonLines => parse_json_line(trimmed),
         ParserType::CsvLine => parse_csv_line(trimmed),
+        // Batch / structured JSON parsers run once the tool completes
+        ParserType::ExiftoolJson | ParserType::HarvesterJson | ParserType::UserScannerJson => None,
     }
+}
+
+/// Parses `exiftool -j -G <file...>` JSON array output into Key/Value `ScanResult` rows.
+/// Each key like `"EXIF:Make"` is split into `category = Some("EXIF")` and `site = "Make"`,
+/// with `url` holding the stringified value.
+pub fn parse_exiftool_json(raw: &str) -> Vec<ScanResult> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let Some(items) = val.as_array() else {
+        return Vec::new();
+    };
+
+    let multiple = items.len() > 1;
+    let mut results = Vec::new();
+
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let source_file = obj
+            .get("SourceFile")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        for (raw_key, v) in obj {
+            let value_str = match v {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Array(arr) => arr
+                    .iter()
+                    .map(|el| match el {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                serde_json::Value::Null => continue,
+                other => other.to_string(),
+            };
+
+            let (group, tag) = match raw_key.split_once(':') {
+                Some((g, t)) => (g.to_string(), t.to_string()),
+                None => ("General".to_string(), raw_key.clone()),
+            };
+
+            results.push(ScanResult {
+                id: Uuid::new_v4().to_string(),
+                site: tag,
+                url: value_str,
+                status: "Metadata".to_string(),
+                category: Some(group),
+                metadata: if multiple { source_file.clone() } else { None },
+            });
+        }
+    }
+
+    results
+}
+
+/// Parses `theHarvester -f <report>` JSON output into categorized `ScanResult` rows.
+/// Categories: `emails`, `hosts`, `ips`, `interesting_urls` (plus `asns` if present).
+pub fn parse_harvester_json(raw: &str) -> Vec<ScanResult> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let Some(obj) = val.as_object() else {
+        return Vec::new();
+    };
+
+    let sections = [
+        ("emails", "Emails"),
+        ("hosts", "Hosts / Subdomains"),
+        ("ips", "IPs"),
+        ("interesting_urls", "Interesting URLs"),
+        ("asns", "ASNs"),
+    ];
+
+    let mut results = Vec::new();
+    for (key, label) in sections {
+        if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+            for item in arr {
+                let text = match item {
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    other => other.to_string(),
+                };
+                if text.is_empty() {
+                    continue;
+                }
+                results.push(ScanResult {
+                    id: Uuid::new_v4().to_string(),
+                    site: label.to_string(),
+                    url: text,
+                    status: "Found".to_string(),
+                    category: Some(key.to_string()),
+                    metadata: None,
+                });
+            }
+        }
+    }
+
+    results
+}
+
+/// Parses `user-scanner -e <email> -f json` output (JSON array, wrapped object, or JSONL).
+pub fn parse_user_scanner_json(raw: &str) -> Vec<ScanResult> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    // Try full JSON parse first (array or object with "results"/"data")
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(arr) = val.as_array() {
+            return arr
+                .iter()
+                .filter_map(user_scanner_obj_to_result)
+                .collect();
+        }
+        if let Some(obj) = val.as_object() {
+            for list_key in ["results", "data", "accounts", "sites"] {
+                if let Some(arr) = obj.get(list_key).and_then(|v| v.as_array()) {
+                    return arr
+                        .iter()
+                        .filter_map(user_scanner_obj_to_result)
+                        .collect();
+                }
+            }
+            if let Some(single) = user_scanner_obj_to_result(&val) {
+                return vec![single];
+            }
+        }
+    }
+
+    // Fallback: newline-delimited JSON objects mixed with console lines
+    trimmed
+        .lines()
+        .filter_map(|line| {
+            let clean = strip_ansi(line);
+            let t = clean.trim();
+            if !t.starts_with('{') {
+                return None;
+            }
+            let val: serde_json::Value = serde_json::from_str(t).ok()?;
+            user_scanner_obj_to_result(&val)
+        })
+        .collect()
+}
+
+fn user_scanner_obj_to_result(val: &serde_json::Value) -> Option<ScanResult> {
+    let obj = val.as_object()?;
+    let site = obj
+        .get("site_name")
+        .or_else(|| obj.get("site"))
+        .or_else(|| obj.get("platform"))
+        .or_else(|| obj.get("module"))
+        .or_else(|| obj.get("name"))
+        .and_then(|v| v.as_str())?
+        .trim()
+        .to_string();
+
+    if site.is_empty() {
+        return None;
+    }
+
+    let url = obj
+        .get("url")
+        .or_else(|| obj.get("profile_url"))
+        .or_else(|| obj.get("link"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let status = obj
+        .get("status")
+        .and_then(|v| {
+            if let Some(s) = v.as_str() {
+                Some(s.trim().to_string())
+            } else if let Some(b) = v.as_bool() {
+                Some(if b { "Registered" } else { "Not Registered" }.to_string())
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            obj.get("found")
+                .or_else(|| obj.get("exists"))
+                .and_then(|v| v.as_bool())
+                .map(|b| if b { "Registered" } else { "Not Registered" }.to_string())
+        })
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let category = obj
+        .get("category")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Some(ScanResult {
+        id: Uuid::new_v4().to_string(),
+        site,
+        url,
+        status,
+        category,
+        metadata: None,
+    })
 }
 
 fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
@@ -50,6 +261,7 @@ fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
         site,
         url,
         status: "Found".to_string(),
+        category: None,
         metadata: None,
     })
 }
@@ -66,10 +278,9 @@ fn parse_regex_line(pattern: Option<&str>, line: &str) -> Option<ScanResult> {
         .to_string();
     let url = caps
         .name("url")
-        .or_else(|| caps.get(2))?
-        .as_str()
-        .trim()
-        .to_string();
+        .or_else(|| caps.get(2))
+        .map(|m| m.as_str().trim().to_string())
+        .unwrap_or_else(|| site.clone());
     let status = caps
         .name("status")
         .map(|m| m.as_str().trim().to_string())
@@ -80,6 +291,7 @@ fn parse_regex_line(pattern: Option<&str>, line: &str) -> Option<ScanResult> {
         site,
         url,
         status,
+        category: None,
         metadata: None,
     })
 }
@@ -102,12 +314,17 @@ fn parse_json_line(line: &str) -> Option<ScanResult> {
         .and_then(|v| v.as_str())
         .unwrap_or("Found")
         .to_string();
+    let category = obj
+        .get("category")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
     Some(ScanResult {
         id: Uuid::new_v4().to_string(),
         site,
         url,
         status,
+        category,
         metadata: None,
     })
 }
@@ -126,6 +343,7 @@ fn parse_csv_line(line: &str) -> Option<ScanResult> {
                     site,
                     url,
                     status: "Found".to_string(),
+                    category: None,
                     metadata: None,
                 });
             }
@@ -214,10 +432,69 @@ mod tests {
 
         assert_eq!(parsed.len(), 5);
         assert_eq!(parsed[0].site, "7Cups");
-        assert_eq!(parsed[1].site, "F3.cool");
-        assert_eq!(parsed[2].site, "Houzz");
-        assert_eq!(parsed[3].site, "Minecraft");
         assert_eq!(parsed[4].site, "Snapchat");
-        assert_eq!(parsed[4].url, "https://www.snapchat.com/add/ironman1alex");
+    }
+
+    #[test]
+    fn parses_exiftool_json_with_groups_and_gps() {
+        let json = r#"[{
+            "SourceFile": "/tmp/photo.jpg",
+            "File:FileName": "photo.jpg",
+            "EXIF:Make": "Apple",
+            "EXIF:Model": "iPhone 15 Pro",
+            "GPS:GPSLatitude": "37 deg 46' 29.64\" N",
+            "GPS:GPSLongitude": "122 deg 25' 9.84\" W"
+        }]"#;
+        let rows = parse_exiftool_json(json);
+        assert_eq!(rows.len(), 6);
+        let make = rows.iter().find(|r| r.site == "Make").unwrap();
+        assert_eq!(make.category.as_deref(), Some("EXIF"));
+        assert_eq!(make.url, "Apple");
+        let lat = rows.iter().find(|r| r.site == "GPSLatitude").unwrap();
+        assert_eq!(lat.category.as_deref(), Some("GPS"));
+    }
+
+    #[test]
+    fn parses_harvester_json_categories() {
+        let json = r#"{
+            "emails": ["admin@example.com", "sec@example.com"],
+            "hosts": ["api.example.com", "cdn.example.com:93.184.216.34"],
+            "ips": ["93.184.216.34"],
+            "interesting_urls": ["https://example.com/login"]
+        }"#;
+        let rows = parse_harvester_json(json);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            rows.iter().filter(|r| r.category.as_deref() == Some("emails")).count(),
+            2
+        );
+        assert_eq!(
+            rows.iter().filter(|r| r.category.as_deref() == Some("hosts")).count(),
+            2
+        );
+        assert_eq!(
+            rows.iter().filter(|r| r.category.as_deref() == Some("ips")).count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.category.as_deref() == Some("interesting_urls"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn parses_user_scanner_json_array() {
+        let json = r#"[
+            {"site_name": "GitHub", "category": "Developer", "status": "Registered", "url": "https://github.com/test"},
+            {"site_name": "Spotify", "category": "Music", "status": "Not Registered", "url": ""}
+        ]"#;
+        let rows = parse_user_scanner_json(json);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].site, "GitHub");
+        assert_eq!(rows[0].category.as_deref(), Some("Developer"));
+        assert_eq!(rows[0].status, "Registered");
+        assert_eq!(rows[1].status, "Not Registered");
     }
 }

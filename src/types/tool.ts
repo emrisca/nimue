@@ -1,6 +1,17 @@
 export type FlagKind = "boolean" | "number" | "string";
 
-export type ParserType = "sherlock_line" | "regex_line" | "json_lines" | "csv_line";
+export type InputType = "text" | "file";
+
+export type ResultView = "url_table" | "categorized_lists" | "key_value_table";
+
+export type ParserType =
+  | "sherlock_line"
+  | "regex_line"
+  | "json_lines"
+  | "csv_line"
+  | "exiftool_json"
+  | "harvester_json"
+  | "user_scanner_json";
 
 export interface FlagDefinition {
   id: string;
@@ -19,6 +30,11 @@ export interface ToolDefinition {
   name: string;
   description: string;
   executable: string;
+  input_type: InputType;
+  result_view: ResultView;
+  target_flag?: string | null;
+  output_file_flag?: string | null;
+  output_file_name?: string | null;
   default_args: string[];
   version_args: string[];
   target_placeholder: string;

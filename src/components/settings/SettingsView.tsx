@@ -12,7 +12,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { useNimueStore } from "../../store/useNimueStore";
-import type { ParserType, ToolDefinition, ToolTestResult } from "../../types/tool";
+import type {
+  InputType,
+  ParserType,
+  ResultView,
+  ToolDefinition,
+  ToolTestResult,
+} from "../../types/tool";
 import { pickExecutableFile, testToolConnection } from "../../lib/tauri";
 
 const TOOL_PRESETS: Record<string, ToolDefinition> = {
@@ -21,6 +27,8 @@ const TOOL_PRESETS: Record<string, ToolDefinition> = {
     name: "Maigret",
     description: "Collect a dossier on a person by username across 3000+ sites.",
     executable: "maigret",
+    input_type: "text",
+    result_view: "url_table",
     default_args: ["--no-progressbar"],
     version_args: ["--version"],
     target_placeholder: "Enter username (e.g. johndoe)",
@@ -64,6 +72,8 @@ const TOOL_PRESETS: Record<string, ToolDefinition> = {
     name: "Holehe",
     description: "Check if an email address is attached to accounts on 120+ sites.",
     executable: "holehe",
+    input_type: "text",
+    result_view: "url_table",
     default_args: ["--only-used", "--no-color"],
     version_args: ["--help"],
     target_placeholder: "Enter email (e.g. user@example.com)",
@@ -109,6 +119,8 @@ export function SettingsView() {
   const [newDesc, setNewDesc] = useState("");
   const [newExe, setNewExe] = useState("");
   const [newDefaultArgs, setNewDefaultArgs] = useState("");
+  const [newInputType, setNewInputType] = useState<InputType>("text");
+  const [newResultView, setNewResultView] = useState<ResultView>("url_table");
   const [newParser, setNewParser] = useState<ParserType>("sherlock_line");
   const [newPattern, setNewPattern] = useState("");
 
@@ -184,11 +196,16 @@ export function SettingsView() {
       name: newName.trim(),
       description: newDesc.trim() || "Custom OSINT CLI tool",
       executable: newExe.trim(),
+      input_type: newInputType,
+      result_view: newResultView,
       default_args: newDefaultArgs
         .split(/\s+/)
         .filter((s) => s.length > 0),
       version_args: ["--version"],
-      target_placeholder: "Enter target identifier...",
+      target_placeholder:
+        newInputType === "file"
+          ? "Drop file(s) here or click Browse File"
+          : "Enter target identifier...",
       supported_flags: [],
       parser_type: newParser,
       parser_pattern: newParser === "regex_line" ? newPattern.trim() || null : null,
@@ -199,6 +216,8 @@ export function SettingsView() {
     setNewDesc("");
     setNewExe("");
     setNewDefaultArgs("");
+    setNewInputType("text");
+    setNewResultView("url_table");
     setNewParser("sherlock_line");
     setNewPattern("");
     setAddModalOpen(false);
@@ -266,6 +285,12 @@ export function SettingsView() {
                     </h2>
                     <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
                       {tool.id}
+                    </span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
+                      input: {tool.input_type}
+                    </span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
+                      view: {tool.result_view}
                     </span>
                     <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
                       parser: {tool.parser_type}
@@ -517,11 +542,33 @@ export function SettingsView() {
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <select
+                      value={newInputType}
+                      onChange={(e) => setNewInputType(e.target.value as InputType)}
+                      className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
+                    >
+                      <option value="text">input: text (username/domain/email)</option>
+                      <option value="file">input: file (drag & drop)</option>
+                    </select>
+                    <select
+                      value={newResultView}
+                      onChange={(e) => setNewResultView(e.target.value as ResultView)}
+                      className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
+                    >
+                      <option value="url_table">view: url_table</option>
+                      <option value="categorized_lists">view: categorized_lists</option>
+                      <option value="key_value_table">view: key_value_table</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
                       value={newParser}
                       onChange={(e) => setNewParser(e.target.value as ParserType)}
                       className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
                     >
                       <option value="sherlock_line">sherlock_line ([+] Site: URL)</option>
+                      <option value="exiftool_json">exiftool_json (ExifTool -j -G)</option>
+                      <option value="harvester_json">harvester_json (theHarvester JSON)</option>
+                      <option value="user_scanner_json">user_scanner_json (User Scanner JSON)</option>
                       <option value="regex_line">regex_line (custom regex)</option>
                       <option value="json_lines">json_lines</option>
                       <option value="csv_line">csv_line</option>

@@ -1,13 +1,16 @@
 use crate::models::{
-    LogEntry, ScanCompleteEvent, ScanOutputEvent, ScanRecord, ScanResult, ScanResultEvent,
-    ScanStatus, ScanStatusEvent, ToolTestResult,
+    InputType, LogEntry, ParserType, ScanCompleteEvent, ScanOutputEvent, ScanRecord, ScanResult,
+    ScanResultEvent, ScanStatus, ScanStatusEvent, ToolTestResult,
 };
-use crate::parser::parse_output_line;
+use crate::parser::{
+    parse_exiftool_json, parse_harvester_json, parse_output_line, parse_user_scanner_json,
+};
 use crate::registry::split_command_string;
 use crate::storage::{load_tools, save_scan, temp_scans_root};
 use chrono::Utc;
 use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -80,11 +83,6 @@ pub async fn run_tool_scan(
         .find(|t| t.id == tool_id)
         .ok_or_else(|| format!("Unknown tool: {tool_id}"))?;
 
-    let (program, mut full_args) = split_command_string(&tool.executable)?;
-    full_args.extend(tool.default_args.clone());
-    full_args.extend(args.clone());
-    full_args.push(trimmed_target.clone());
-
     let scan_id = Uuid::new_v4().to_string();
     let started_at = Utc::now().to_rfc3339();
     let start_instant = Instant::now();
@@ -93,6 +91,48 @@ pub async fn run_tool_scan(
     // never leave stray .txt/.csv/.json artifacts in the workspace or $HOME.
     let scan_tmp_dir = temp_scans_root().join(&scan_id);
     let _ = fs::create_dir_all(&scan_tmp_dir);
+
+    let (program, mut full_args) = split_command_string(&tool.executable)?;
+    full_args.extend(tool.default_args.clone());
+    full_args.extend(args.clone());
+
+    // Optional output file flag (e.g. theHarvester `-f <path>`, user-scanner `-o <path>`)
+    let output_file_path: Option<PathBuf> =
+        if let Some(ref out_flag) = tool.output_file_flag {
+            let filename = tool
+                .output_file_name
+                .clone()
+                .unwrap_or_else(|| "report.json".to_string());
+            let path = scan_tmp_dir.join(filename);
+            full_args.push(out_flag.clone());
+            full_args.push(path.to_string_lossy().to_string());
+            Some(path)
+        } else {
+            None
+        };
+
+    // Append target argument(s): either with target_flag or positional.
+    // For file tools, multiple file paths may be newline-separated.
+    if tool.input_type == InputType::File {
+        let paths: Vec<String> = trimmed_target
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if let Some(ref flag) = tool.target_flag {
+            for p in paths {
+                full_args.push(flag.clone());
+                full_args.push(p);
+            }
+        } else {
+            full_args.extend(paths);
+        }
+    } else if let Some(ref flag) = tool.target_flag {
+        full_args.push(flag.clone());
+        full_args.push(trimmed_target.clone());
+    } else {
+        full_args.push(trimmed_target.clone());
+    }
 
     let mut cmd = Command::new(&program);
     cmd.args(&full_args)
@@ -135,11 +175,13 @@ pub async fn run_tool_scan(
     let parser_type = tool.parser_type.clone();
     let parser_pattern = tool.parser_pattern.clone();
     let tool_name = tool.name.clone();
+    let result_view = tool.result_view.clone();
     let recorded_args = full_args.clone();
 
     tokio::spawn(async move {
         let logs: Arc<Mutex<Vec<LogEntry>>> = Arc::new(Mutex::new(Vec::new()));
         let results: Arc<Mutex<Vec<ScanResult>>> = Arc::new(Mutex::new(Vec::new()));
+        let stdout_buf: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
         // Stream stdout line by line
         let stdout_task = {
@@ -147,6 +189,7 @@ pub async fn run_tool_scan(
             let scan_id_out = scan_id_bg.clone();
             let logs_out = logs.clone();
             let results_out = results.clone();
+            let buf_out = stdout_buf.clone();
             let p_type = parser_type.clone();
             let p_pat = parser_pattern.clone();
 
@@ -154,6 +197,11 @@ pub async fn run_tool_scan(
                 if let Some(out) = stdout {
                     let mut lines = BufReader::new(out).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        {
+                            let mut b = buf_out.lock().await;
+                            b.push_str(&line);
+                            b.push('\n');
+                        }
                         let entry = LogEntry {
                             timestamp: Utc::now().to_rfc3339(),
                             stream: "stdout".to_string(),
@@ -245,7 +293,45 @@ pub async fn run_tool_scan(
 
         cancel_map.lock().await.remove(&scan_id_bg);
 
-        // Always remove the ephemeral working directory once the subprocess exits
+        // Batch structured parsers run before cleaning up scan_tmp_dir
+        if !was_canceled {
+            let batch_results: Vec<ScanResult> = match parser_type {
+                ParserType::ExiftoolJson => {
+                    let raw = stdout_buf.lock().await.clone();
+                    parse_exiftool_json(&raw)
+                }
+                ParserType::HarvesterJson => {
+                    read_report_json(&output_file_path)
+                        .map(|raw| parse_harvester_json(&raw))
+                        .unwrap_or_default()
+                }
+                ParserType::UserScannerJson => {
+                    if let Some(raw) = read_report_json(&output_file_path) {
+                        parse_user_scanner_json(&raw)
+                    } else {
+                        let raw = stdout_buf.lock().await.clone();
+                        parse_user_scanner_json(&raw)
+                    }
+                }
+                _ => Vec::new(),
+            };
+
+            if !batch_results.is_empty() {
+                let mut res_guard = results.lock().await;
+                for item in batch_results {
+                    let _ = app_handle.emit(
+                        "scan:result",
+                        ScanResultEvent {
+                            scan_id: scan_id_bg.clone(),
+                            result: item.clone(),
+                        },
+                    );
+                    res_guard.push(item);
+                }
+            }
+        }
+
+        // Always remove the ephemeral working directory once parsing is done
         let _ = fs::remove_dir_all(&scan_tmp_dir);
 
         let duration_ms = start_instant.elapsed().as_millis() as u64;
@@ -266,6 +352,7 @@ pub async fn run_tool_scan(
             id: scan_id_bg.clone(),
             tool_id,
             tool_name,
+            result_view,
             target: trimmed_target,
             args: recorded_args,
             status: final_status.clone(),
@@ -303,6 +390,24 @@ pub async fn run_tool_scan(
     });
 
     Ok(scan_id)
+}
+
+/// Reads a generated JSON report file from `<output_path>` or `<output_path>.json`
+/// (tools like theHarvester append `.json` to the `-f` basename automatically).
+fn read_report_json(output_path: &Option<PathBuf>) -> Option<String> {
+    let base = output_path.as_ref()?;
+    if base.exists() {
+        if let Ok(content) = fs::read_to_string(base) {
+            return Some(content);
+        }
+    }
+    let with_json = PathBuf::from(format!("{}.json", base.to_string_lossy()));
+    if with_json.exists() {
+        if let Ok(content) = fs::read_to_string(&with_json) {
+            return Some(content);
+        }
+    }
+    None
 }
 
 #[tauri::command]

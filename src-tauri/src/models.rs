@@ -8,6 +8,23 @@ pub enum FlagKind {
     String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InputType {
+    #[default]
+    Text,
+    File,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultView {
+    #[default]
+    UrlTable,
+    CategorizedLists,
+    KeyValueTable,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlagDefinition {
     pub id: String,
@@ -32,6 +49,9 @@ pub enum ParserType {
     RegexLine,
     JsonLines,
     CsvLine,
+    ExiftoolJson,
+    HarvesterJson,
+    UserScannerJson,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +60,16 @@ pub struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub executable: String,
+    #[serde(default)]
+    pub input_type: InputType,
+    #[serde(default)]
+    pub result_view: ResultView,
+    #[serde(default)]
+    pub target_flag: Option<String>,
+    #[serde(default)]
+    pub output_file_flag: Option<String>,
+    #[serde(default)]
+    pub output_file_name: Option<String>,
     #[serde(default)]
     pub default_args: Vec<String>,
     #[serde(default)]
@@ -69,6 +99,8 @@ pub struct ScanResult {
     pub url: String,
     pub status: String,
     #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
     pub metadata: Option<String>,
 }
 
@@ -84,6 +116,8 @@ pub struct ScanRecord {
     pub id: String,
     pub tool_id: String,
     pub tool_name: String,
+    #[serde(default)]
+    pub result_view: ResultView,
     pub target: String,
     pub args: Vec<String>,
     pub status: ScanStatus,
@@ -105,6 +139,8 @@ pub struct ScanSummary {
     pub id: String,
     pub tool_id: String,
     pub tool_name: String,
+    #[serde(default)]
+    pub result_view: ResultView,
     pub target: String,
     pub status: ScanStatus,
     pub started_at: String,
@@ -120,6 +156,7 @@ impl From<&ScanRecord> for ScanSummary {
             id: r.id.clone(),
             tool_id: r.tool_id.clone(),
             tool_name: r.tool_name.clone(),
+            result_view: r.result_view.clone(),
             target: r.target.clone(),
             status: r.status.clone(),
             started_at: r.started_at.clone(),
