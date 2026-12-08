@@ -27,6 +27,7 @@ import {
 import type { GhuntAuthStatus } from "../../types/tool";
 import { ResultPanel } from "./ResultPanel";
 import { TerminalDrawer } from "./TerminalDrawer";
+import { InteractiveAuthModal } from "./InteractiveAuthModal";
 
 function basename(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -84,6 +85,7 @@ export function NewScanView() {
   const [dragActive, setDragActive] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [ghuntAuth, setGhuntAuth] = useState<GhuntAuthStatus | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [flagValues, setFlagValues] = useState<
     Record<string, boolean | number | string>
   >({});
@@ -392,23 +394,37 @@ export function NewScanView() {
                 </span>
               ) : (
                 <span className="truncate">
-                  GHunt requires a one-time login session. Run{" "}
-                  <code className="font-mono text-white">ghunt login</code> in
-                  your terminal to authenticate.
+                  GHunt requires a one-time login session before scanning Google
+                  emails.
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                void checkGhuntAuth()
-                  .then(setGhuntAuth)
-                  .catch(() => {})
-              }
-              className="h-6 px-2 rounded-sm border border-current/30 text-[11px] shrink-0 hover:bg-white/[0.06]"
-            >
-              Re-check Auth
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className={`h-6 px-2.5 rounded-sm text-[11px] font-medium transition-colors duration-150 ${
+                  ghuntAuth.authenticated
+                    ? "border border-border text-muted hover:text-white hover:bg-white/[0.06]"
+                    : "bg-brand hover:bg-brand-hover text-white"
+                }`}
+              >
+                {ghuntAuth.authenticated
+                  ? "Re-authenticate"
+                  : "Authenticate (Terminal)"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void checkGhuntAuth()
+                    .then(setGhuntAuth)
+                    .catch(() => {})
+                }
+                className="h-6 px-2 rounded-sm border border-current/30 text-[11px] hover:bg-white/[0.06]"
+              >
+                Re-check
+              </button>
+            </div>
           </div>
         )}
 
@@ -804,6 +820,21 @@ export function NewScanView() {
         logs={logs}
         open={terminalOpen}
         onToggle={toggleTerminal}
+      />
+
+      {/* Isolated Interactive Auth Terminal (GHunt login) */}
+      <InteractiveAuthModal
+        open={authModalOpen}
+        toolId="ghunt"
+        args={["login"]}
+        title="GHunt Interactive Auth Terminal"
+        hint="Type 1 for GHunt Companion browser extension (port 60067), or 2 to paste base64-encoded cookies, then press Enter."
+        onClose={() => setAuthModalOpen(false)}
+        onComplete={() => {
+          void checkGhuntAuth()
+            .then(setGhuntAuth)
+            .catch(() => {});
+        }}
       />
     </div>
   );

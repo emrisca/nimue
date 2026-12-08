@@ -1,3 +1,4 @@
+mod interactive;
 mod manager;
 mod models;
 mod parser;
@@ -5,6 +6,10 @@ mod registry;
 mod runner;
 mod storage;
 mod updater;
+
+use interactive::{
+    send_interactive_input, start_interactive_command, stop_interactive_command, InteractiveState,
+};
 
 use manager::{
     check_ghunt_auth, install_tool, list_tool_manager_status, uninstall_tool,
@@ -96,6 +101,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(RunnerState::default())
+        .manage(InteractiveState::default())
         .invoke_handler(tauri::generate_handler![
             run_tool_scan,
             cancel_scan,
@@ -119,6 +125,9 @@ pub fn run() {
             uninstall_tool,
             wipe_all_managed_tools,
             check_ghunt_auth,
+            start_interactive_command,
+            send_interactive_input,
+            stop_interactive_command,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nimue");
@@ -130,6 +139,15 @@ pub fn run() {
                 if let Ok(mut senders) = state.cancel_senders.try_lock() {
                     for (_, tx) in senders.drain() {
                         let _ = tx.send(());
+                    }
+                }
+            }
+            if let Some(istate) = app_handle.try_state::<InteractiveState>() {
+                if let Ok(mut sessions) = istate.sessions.try_lock() {
+                    for (_, mut s) in sessions.drain() {
+                        if let Some(tx) = s.cancel_tx.take() {
+                            let _ = tx.send(());
+                        }
                     }
                 }
             }

@@ -190,6 +190,41 @@ export async function checkGhuntAuth(): Promise<GhuntAuthStatus> {
   return invoke<GhuntAuthStatus>("check_ghunt_auth");
 }
 
+export async function startInteractiveCommand(
+  toolId: string,
+  args: string[]
+): Promise<string> {
+  return invoke<string>("start_interactive_command", { toolId, args });
+}
+
+export async function sendInteractiveInput(
+  sessionId: string,
+  input: string
+): Promise<void> {
+  return invoke<void>("send_interactive_input", { sessionId, input });
+}
+
+export async function stopInteractiveCommand(sessionId: string): Promise<void> {
+  return invoke<void>("stop_interactive_command", { sessionId });
+}
+
+export async function subscribeInteractiveEvents(handlers: {
+  onOutput: (event: { session_id: string; stream: string; text: string }) => void;
+  onExit: (event: { session_id: string; exit_code: number | null }) => void;
+}): Promise<UnlistenFn[]> {
+  if (!isTauriRuntime()) return [];
+  return Promise.all([
+    listen<{ session_id: string; stream: string; text: string }>(
+      "interactive:output",
+      (e) => handlers.onOutput(e.payload)
+    ),
+    listen<{ session_id: string; exit_code: number | null }>(
+      "interactive:exit",
+      (e) => handlers.onExit(e.payload)
+    ),
+  ]);
+}
+
 export async function subscribeManagerEvents(handlers: {
   onOutput: (event: ManagerOutputEvent) => void;
   onStatus: (event: ManagerStatusEvent) => void;

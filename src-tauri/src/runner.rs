@@ -39,7 +39,7 @@ impl Default for RunnerState {
 /// Resolves a tool's executable: if the configured executable is a bare name
 /// and a Nimue-managed binary exists in `<app_data_dir>/tools/bin` or
 /// `<app_data_dir>/tools/venvs/<id>/bin`, prefer that managed binary.
-fn resolve_tool_executable(app: &AppHandle, tool: &crate::models::ToolDefinition) -> String {
+pub fn resolve_tool_executable(app: &AppHandle, tool: &crate::models::ToolDefinition) -> String {
     if std::path::Path::new(&tool.executable).is_absolute() || tool.executable.contains(' ') {
         return tool.executable.clone();
     }
