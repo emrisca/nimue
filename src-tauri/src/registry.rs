@@ -4,6 +4,38 @@ use crate::models::{
 };
 use serde_json::json;
 
+/// Resolves the default GhostTrack bridge executable command using the user's
+/// local GhostTrack venv (if present) and Nimue's `scripts/ghosttrack_bridge.py`.
+fn default_ghosttrack_executable() -> (String, Option<String>) {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let repo_dir = if !home.is_empty() {
+        format!("{home}/.local/share/nimue/tools/GhostTrack")
+    } else {
+        String::new()
+    };
+
+    let venv_py = format!("{repo_dir}/.venv/bin/python");
+    let python = if !repo_dir.is_empty() && std::path::Path::new(&venv_py).exists() {
+        venv_py
+    } else {
+        "python3".to_string()
+    };
+
+    let bridge_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|p| p.join("scripts").join("ghosttrack_bridge.py"))
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "scripts/ghosttrack_bridge.py".to_string());
+
+    let exe = format!("\"{python}\" \"{bridge_path}\"");
+    let repo_opt = if repo_dir.is_empty() {
+        None
+    } else {
+        Some(repo_dir)
+    };
+    (exe, repo_opt)
+}
+
 /// Returns the built-in default tool definitions.
 /// Adding a new OSINT CLI tool only requires appending a ToolDefinition here
 /// or adding an entry via Settings / `<app_data_dir>/tools.json`.
@@ -36,6 +68,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("10".to_string()),
                     min: Some(1.0),
                     max: Some(120.0),
+                    options: None,
                 },
                 FlagDefinition {
                     id: "nsfw".to_string(),
@@ -47,6 +80,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "proxy".to_string(),
@@ -59,6 +93,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("socks5://127.0.0.1:1080".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "site".to_string(),
@@ -71,6 +106,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("GitHub".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "local".to_string(),
@@ -83,6 +119,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
             ],
             parser_type: ParserType::SherlockLine,
@@ -127,6 +164,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "decimal_gps".to_string(),
@@ -139,6 +177,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
             ],
             parser_type: ParserType::ExiftoolJson,
@@ -188,6 +227,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     ),
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "limit".to_string(),
@@ -199,6 +239,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("500".to_string()),
                     min: Some(10.0),
                     max: Some(5000.0),
+                    options: None,
                 },
                 FlagDefinition {
                     id: "dns_lookup".to_string(),
@@ -210,6 +251,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "dns_brute".to_string(),
@@ -221,6 +263,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
             ],
             parser_type: ParserType::HarvesterJson,
@@ -264,6 +307,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "proxy".to_string(),
@@ -275,6 +319,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("/path/to/proxies.txt".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "category".to_string(),
@@ -287,6 +332,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("social".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
             ],
             parser_type: ParserType::UserScannerJson,
@@ -337,6 +383,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("500".to_string()),
                     min: Some(10.0),
                     max: Some(16000.0),
+                    options: None,
                 },
                 FlagDefinition {
                     id: "all_sites".to_string(),
@@ -349,6 +396,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "tags".to_string(),
@@ -361,6 +409,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("coding,gaming,photo,us".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "timeout".to_string(),
@@ -372,6 +421,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("10".to_string()),
                     min: Some(1.0),
                     max: Some(120.0),
+                    options: None,
                 },
                 FlagDefinition {
                     id: "no_recursion".to_string(),
@@ -384,6 +434,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: None,
                     min: None,
                     max: None,
+                    options: None,
                 },
                 FlagDefinition {
                     id: "proxy".to_string(),
@@ -396,6 +447,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                     placeholder: Some("socks5://127.0.0.1:1080".to_string()),
                     min: None,
                     max: None,
+                    options: None,
                 },
             ],
             parser_type: ParserType::MaigretJson,
@@ -408,6 +460,167 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                 version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
                 update_strategy: UpdateStrategyKind::PipPackage,
                 package_name: Some("maigret".to_string()),
+                repo_dir: None,
+                custom_cmd: None,
+            }),
+        },
+        {
+            let (gt_exe, gt_repo) = default_ghosttrack_executable();
+            let mut gt_version_args = vec!["--version".to_string()];
+            if let Some(ref r) = gt_repo {
+                gt_version_args.push("--repo".to_string());
+                gt_version_args.push(r.clone());
+            }
+            ToolDefinition {
+                id: "ghosttrack".to_string(),
+                name: "GhostTrack".to_string(),
+                description:
+                    "IP geolocation, phone number intelligence, and username lookup via non-interactive bridge."
+                        .to_string(),
+                executable: gt_exe,
+                input_type: InputType::Text,
+                result_view: ResultView::KeyValueTable,
+                target_flag: Some("--target".to_string()),
+                output_file_flag: None,
+                output_file_name: None,
+                output_dir_flag: None,
+                default_args: vec![],
+                version_args: gt_version_args,
+                target_placeholder: "Enter IP address (e.g. 8.8.8.8)".to_string(),
+                supported_flags: vec![
+                    FlagDefinition {
+                        id: "mode".to_string(),
+                        label: "Lookup Mode".to_string(),
+                        flag: "--mode".to_string(),
+                        kind: FlagKind::Select,
+                        description: "Select IP geolocation, phone lookup, or username tracker."
+                            .to_string(),
+                        default_value: Some(json!("ip")),
+                        placeholder: None,
+                        min: None,
+                        max: None,
+                        options: Some(vec![
+                            "ip".to_string(),
+                            "phone".to_string(),
+                            "username".to_string(),
+                        ]),
+                    },
+                    FlagDefinition {
+                        id: "region".to_string(),
+                        label: "Default Phone Region".to_string(),
+                        flag: "--region".to_string(),
+                        kind: FlagKind::String,
+                        description:
+                            "ISO-2 country code for phone numbers without a + prefix (e.g. US, GB, ID)."
+                                .to_string(),
+                        default_value: Some(json!("US")),
+                        placeholder: Some("US".to_string()),
+                        min: None,
+                        max: None,
+                        options: None,
+                    },
+                ],
+                parser_type: ParserType::GhosttrackJson,
+                parser_pattern: None,
+                docs_url: Some("https://github.com/HunxByts/GhostTrack".to_string()),
+                updater: Some(ToolUpdaterConfig {
+                    repo: "HunxByts/GhostTrack".to_string(),
+                    track_mode: TrackMode::Commit,
+                    version_cmd: Some("git rev-parse --short HEAD".to_string()),
+                    version_regex: r"([0-9a-f]{7,40})".to_string(),
+                    update_strategy: UpdateStrategyKind::GitPull,
+                    package_name: None,
+                    repo_dir: gt_repo,
+                    custom_cmd: None,
+                }),
+            }
+        },
+        ToolDefinition {
+            id: "social-analyzer".to_string(),
+            name: "Social Analyzer".to_string(),
+            description:
+                "Confidence-scored username & profile discovery with metadata extraction across ~1,000 sites."
+                    .to_string(),
+            executable: "social-analyzer".to_string(),
+            input_type: InputType::Text,
+            result_view: ResultView::UrlTable,
+            target_flag: Some("--username".to_string()),
+            output_file_flag: None,
+            output_file_name: None,
+            output_dir_flag: None,
+            default_args: vec!["--output".to_string(), "json".to_string()],
+            version_args: vec!["--help".to_string()],
+            target_placeholder: "Enter username (e.g. octocat)".to_string(),
+            supported_flags: vec![
+                FlagDefinition {
+                    id: "mode".to_string(),
+                    label: "Analysis Mode".to_string(),
+                    flag: "--mode".to_string(),
+                    kind: FlagKind::Select,
+                    description: "Fast HTTP checks vs. slower deeper analysis.".to_string(),
+                    default_value: Some(json!("fast")),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                    options: Some(vec![
+                        "fast".to_string(),
+                        "slow".to_string(),
+                        "special".to_string(),
+                    ]),
+                },
+                FlagDefinition {
+                    id: "metadata".to_string(),
+                    label: "Extract Metadata".to_string(),
+                    flag: "--metadata".to_string(),
+                    kind: FlagKind::Boolean,
+                    description: "Extract OpenGraph, Twitter Card, and page metadata tags."
+                        .to_string(),
+                    default_value: Some(json!(true)),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                    options: None,
+                },
+                FlagDefinition {
+                    id: "filter".to_string(),
+                    label: "Result Filter".to_string(),
+                    flag: "--filter".to_string(),
+                    kind: FlagKind::Select,
+                    description: "Filter detected profiles by confidence tier.".to_string(),
+                    default_value: Some(json!("good")),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                    options: Some(vec![
+                        "good".to_string(),
+                        "maybe".to_string(),
+                        "all".to_string(),
+                    ]),
+                },
+                FlagDefinition {
+                    id: "top".to_string(),
+                    label: "Top Sites Limit".to_string(),
+                    flag: "--top".to_string(),
+                    kind: FlagKind::Number,
+                    description: "Limit scan to the top N ranked websites for faster results."
+                        .to_string(),
+                    default_value: Some(json!(100)),
+                    placeholder: Some("100".to_string()),
+                    min: Some(5.0),
+                    max: Some(1000.0),
+                    options: None,
+                },
+            ],
+            parser_type: ParserType::SocialAnalyzerJson,
+            parser_pattern: None,
+            docs_url: Some("https://github.com/qeeqbox/social-analyzer".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "qeeqbox/social-analyzer".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::PipPackage,
+                package_name: Some("social-analyzer".to_string()),
                 repo_dir: None,
                 custom_cmd: None,
             }),
@@ -494,5 +707,7 @@ mod tests {
         assert!(ids.contains(&"theHarvester"));
         assert!(ids.contains(&"user-scanner"));
         assert!(ids.contains(&"maigret"));
+        assert!(ids.contains(&"ghosttrack"));
+        assert!(ids.contains(&"social-analyzer"));
     }
 }

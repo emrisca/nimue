@@ -153,7 +153,7 @@ export function NewScanView() {
         if (val !== "" && val !== undefined && !Number.isNaN(Number(val))) {
           args.push(f.flag, String(val));
         }
-      } else if (f.kind === "string") {
+      } else if (f.kind === "string" || f.kind === "select") {
         const s = String(val ?? "").trim();
         if (s.length > 0) {
           args.push(f.flag, s);
@@ -228,9 +228,24 @@ export function NewScanView() {
     await startScan(selectedTool.id, effectiveTarget, builtArgs);
   };
 
+  const ghosttrackMode =
+    selectedTool?.id === "ghosttrack"
+      ? String(flagValues.mode || "ip")
+      : null;
+
+  const dynamicPlaceholder = useMemo(() => {
+    if (ghosttrackMode === "ip") return "Enter IP address (e.g. 8.8.8.8)";
+    if (ghosttrackMode === "phone")
+      return "Enter phone number (e.g. +14155552671)";
+    if (ghosttrackMode === "username") return "Enter username (e.g. octocat)";
+    return selectedTool?.target_placeholder ?? "Enter target identifier...";
+  }, [ghosttrackMode, selectedTool]);
+
   const currentResultView =
     activeScanId || results.length > 0
       ? activeResultView
+      : ghosttrackMode === "username"
+      ? "url_table"
       : selectedTool?.result_view ?? "url_table";
 
   return (
@@ -302,6 +317,29 @@ export function NewScanView() {
               ))}
             </select>
 
+            {/* Inline Mode Selector for GhostTrack (IP / Phone / Username) */}
+            {ghosttrackMode && (
+              <select
+                value={ghosttrackMode}
+                disabled={isRunning}
+                onChange={(e) =>
+                  setFlagValues((prev) => ({ ...prev, mode: e.target.value }))
+                }
+                aria-label="GhostTrack lookup mode"
+                className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150 shrink-0"
+              >
+                <option value="ip" className="bg-sidebar text-white">
+                  IP Address
+                </option>
+                <option value="phone" className="bg-sidebar text-white">
+                  Phone Number
+                </option>
+                <option value="username" className="bg-sidebar text-white">
+                  Username
+                </option>
+              </select>
+            )}
+
             {/* Generalized Input: Text vs File Dropzone */}
             {isFileTool ? (
               <div
@@ -363,10 +401,7 @@ export function NewScanView() {
                 value={target}
                 disabled={isRunning}
                 onChange={(e) => setTarget(e.target.value)}
-                placeholder={
-                  selectedTool?.target_placeholder ??
-                  "Enter target identifier..."
-                }
+                placeholder={dynamicPlaceholder}
                 className="flex-1 h-9 px-3 rounded-md bg-sidebar border border-border text-[14px] text-white placeholder:text-muted outline-none focus:border-brand disabled:opacity-60 font-mono transition-colors duration-150"
               />
             )}
@@ -443,6 +478,36 @@ export function NewScanView() {
                           </span>
                         </span>
                       </label>
+                    ) : flag.kind === "select" ? (
+                      <>
+                        <label className="flex items-center justify-between text-[12px] font-medium text-white">
+                          <span>{flag.label}</span>
+                          <span className="font-mono text-[11px] text-muted">
+                            {flag.flag}
+                          </span>
+                        </label>
+                        <select
+                          disabled={isRunning}
+                          value={String(flagValues[flag.id] ?? "")}
+                          onChange={(e) =>
+                            setFlagValues((prev) => ({
+                              ...prev,
+                              [flag.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full h-8 px-2 rounded-md bg-bg border border-border text-[13px] font-mono text-white outline-none focus:border-brand transition-colors duration-150"
+                        >
+                          {(flag.options ?? []).map((opt) => (
+                            <option
+                              key={opt}
+                              value={opt}
+                              className="bg-sidebar text-white"
+                            >
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </>
                     ) : (
                       <>
                         <label className="flex items-center justify-between text-[12px] font-medium text-white">
@@ -471,9 +536,12 @@ export function NewScanView() {
                           }
                           className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
                         />
-                        {flag.id === "top_sites" && (
+                        {(flag.id === "top_sites" || flag.id === "top") && (
                           <div className="flex items-center gap-1 pt-0.5">
-                            {[100, 500, 1000].map((preset) => (
+                            {(flag.id === "top_sites"
+                              ? [100, 500, 1000]
+                              : [50, 100, 250]
+                            ).map((preset) => (
                               <button
                                 key={preset}
                                 type="button"
@@ -482,7 +550,9 @@ export function NewScanView() {
                                   setFlagValues((prev) => ({
                                     ...prev,
                                     [flag.id]: preset,
-                                    all_sites: false,
+                                    ...(flag.id === "top_sites"
+                                      ? { all_sites: false }
+                                      : {}),
                                   }))
                                 }
                                 className={`px-1.5 py-0.5 rounded-sm font-mono text-[10px] border transition-colors duration-150 ${

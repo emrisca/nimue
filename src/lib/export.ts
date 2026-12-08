@@ -11,13 +11,23 @@ function escapeCsvField(value: string): string {
 }
 
 export function resultsToCsv(results: ScanResult[]): string {
-  const header = ["category", "tags", "site", "value_or_url", "status"].join(",");
+  const header = [
+    "category",
+    "tags",
+    "site",
+    "value_or_url",
+    "confidence",
+    "status",
+  ].join(",");
   const rows = results.map((r) =>
     [
       escapeCsvField(r.category ?? ""),
       escapeCsvField((r.tags ?? []).join("; ")),
       escapeCsvField(r.site),
       escapeCsvField(r.url),
+      r.confidence !== undefined && r.confidence !== null
+        ? `${r.confidence}%`
+        : "",
       escapeCsvField(r.status),
     ].join(",")
   );
@@ -34,24 +44,29 @@ export function resultsToJson(
       tool: meta.toolName,
       exported_at: meta.exportedAt,
       count: results.length,
-      results: results.map(({ category, tags, site, url, status, metadata }) => {
-        let parsedMeta: unknown = undefined;
-        if (metadata) {
-          try {
-            parsedMeta = JSON.parse(metadata);
-          } catch {
-            parsedMeta = metadata;
+      results: results.map(
+        ({ category, tags, site, url, confidence, status, metadata }) => {
+          let parsedMeta: unknown = undefined;
+          if (metadata) {
+            try {
+              parsedMeta = JSON.parse(metadata);
+            } catch {
+              parsedMeta = metadata;
+            }
           }
+          return {
+            ...(category ? { category } : {}),
+            ...(tags && tags.length > 0 ? { tags } : {}),
+            site,
+            url,
+            ...(confidence !== undefined && confidence !== null
+              ? { confidence }
+              : {}),
+            status,
+            ...(parsedMeta !== undefined ? { metadata: parsedMeta } : {}),
+          };
         }
-        return {
-          ...(category ? { category } : {}),
-          ...(tags && tags.length > 0 ? { tags } : {}),
-          site,
-          url,
-          status,
-          ...(parsedMeta !== undefined ? { metadata: parsedMeta } : {}),
-        };
-      }),
+      ),
     },
     null,
     2

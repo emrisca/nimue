@@ -961,6 +961,12 @@ export function SettingsView() {
                       <option value="user_scanner_json">
                         user_scanner_json (User Scanner JSON)
                       </option>
+                      <option value="ghosttrack_json">
+                        ghosttrack_json (GhostTrack Bridge JSON)
+                      </option>
+                      <option value="social_analyzer_json">
+                        social_analyzer_json (Social Analyzer JSON)
+                      </option>
                       <option value="regex_line">
                         regex_line (custom regex)
                       </option>

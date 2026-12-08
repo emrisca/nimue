@@ -17,6 +17,7 @@ export interface ScanResult {
   status: string;
   category?: string | null;
   tags?: string[];
+  confidence?: number | null;
   metadata?: string | null;
 }
 

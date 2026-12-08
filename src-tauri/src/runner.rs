@@ -1,10 +1,10 @@
 use crate::models::{
-    InputType, LogEntry, ParserType, ScanCompleteEvent, ScanOutputEvent, ScanRecord, ScanResult,
-    ScanResultEvent, ScanStatus, ScanStatusEvent, ToolTestResult,
+    InputType, LogEntry, ParserType, ResultView, ScanCompleteEvent, ScanOutputEvent, ScanRecord,
+    ScanResult, ScanResultEvent, ScanStatus, ScanStatusEvent, ToolTestResult,
 };
 use crate::parser::{
-    parse_exiftool_json, parse_harvester_json, parse_maigret_json, parse_output_line,
-    parse_user_scanner_json,
+    parse_exiftool_json, parse_ghosttrack_json, parse_harvester_json, parse_maigret_json,
+    parse_output_line, parse_social_analyzer_json, parse_user_scanner_json,
 };
 use crate::registry::split_command_string;
 use crate::storage::{load_tools, save_scan, temp_scans_root};
@@ -204,7 +204,16 @@ pub async fn run_tool_scan(
     let parser_type = tool.parser_type.clone();
     let parser_pattern = tool.parser_pattern.clone();
     let tool_name = tool.name.clone();
-    let result_view = tool.result_view.clone();
+    // GhostTrack dynamically switches to UrlTable when invoked with `--mode username`
+    let result_view = if tool.id == "ghosttrack"
+        && full_args
+            .windows(2)
+            .any(|w| w[0] == "--mode" && w[1].eq_ignore_ascii_case("username"))
+    {
+        ResultView::UrlTable
+    } else {
+        tool.result_view.clone()
+    };
     let recorded_args = full_args.clone();
 
     tokio::spawn(async move {
@@ -344,6 +353,14 @@ pub async fn run_tool_scan(
                 }
                 ParserType::MaigretJson => {
                     read_maigret_reports(&scan_tmp_dir, &trimmed_target)
+                }
+                ParserType::GhosttrackJson => {
+                    let raw = stdout_buf.lock().await.clone();
+                    parse_ghosttrack_json(&raw)
+                }
+                ParserType::SocialAnalyzerJson => {
+                    let raw = stdout_buf.lock().await.clone();
+                    parse_social_analyzer_json(&raw)
                 }
                 _ => Vec::new(),
             };

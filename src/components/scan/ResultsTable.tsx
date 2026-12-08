@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -63,6 +64,7 @@ export function ResultsTable({
   const [filter, setFilter] = useState("");
   const [selectedTag, setSelectedTag] = useState<string>("All");
   const [showAllChecked, setShowAllChecked] = useState(false);
+  const [confidenceSort, setConfidenceSort] = useState<"desc" | "asc">("desc");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -114,9 +116,14 @@ export function ResultsTable({
     [results]
   );
 
+  const hasConfidence = useMemo(
+    () => results.some((r) => r.confidence !== undefined && r.confidence !== null),
+    [results]
+  );
+
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return results.filter((r) => {
+    const list = results.filter((r) => {
       if (hasNonFound && !showAllChecked && !isFoundStatus(r.status)) {
         return false;
       }
@@ -135,7 +142,24 @@ export function ResultsTable({
         (r.tags && r.tags.some((t) => t.toLowerCase().includes(q)))
       );
     });
-  }, [results, filter, selectedTag, hasNonFound, showAllChecked]);
+
+    if (hasConfidence) {
+      return [...list].sort((a, b) => {
+        const ca = a.confidence ?? -1;
+        const cb = b.confidence ?? -1;
+        return confidenceSort === "desc" ? cb - ca : ca - cb;
+      });
+    }
+    return list;
+  }, [
+    results,
+    filter,
+    selectedTag,
+    hasNonFound,
+    showAllChecked,
+    hasConfidence,
+    confidenceSort,
+  ]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -165,9 +189,14 @@ export function ResultsTable({
     }
   };
 
-  const gridCols = hasCategoriesOrTags
-    ? "grid-cols-[175px_130px_1fr_96px_68px]"
-    : "grid-cols-[180px_1fr_100px_68px]";
+  const gridCols =
+    hasCategoriesOrTags && hasConfidence
+      ? "grid-cols-[165px_120px_1fr_86px_84px_64px]"
+      : hasConfidence
+      ? "grid-cols-[175px_1fr_86px_84px_64px]"
+      : hasCategoriesOrTags
+      ? "grid-cols-[175px_130px_1fr_96px_68px]"
+      : "grid-cols-[180px_1fr_100px_68px]";
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
@@ -290,6 +319,19 @@ export function ResultsTable({
           <span>Site Name</span>
           {hasCategoriesOrTags && <span>Tags / Category</span>}
           <span>Profile URL</span>
+          {hasConfidence && (
+            <button
+              type="button"
+              onClick={() =>
+                setConfidenceSort((s) => (s === "desc" ? "asc" : "desc"))
+              }
+              className="flex items-center gap-1 hover:text-white transition-colors duration-150 text-left uppercase"
+              title="Sort by confidence score"
+            >
+              <span>Rate</span>
+              <ArrowUpDown className="w-3 h-3" />
+            </button>
+          )}
           <span>Status</span>
           <span className="text-right">Actions</span>
         </div>
@@ -389,6 +431,28 @@ export function ResultsTable({
                       <span className="font-mono text-[12px] text-muted/60 truncate">
                         {row.url || "—"}
                       </span>
+                    )}
+
+                    {/* Confidence / Rate % (Social Analyzer) */}
+                    {hasConfidence && (
+                      <div>
+                        {row.confidence !== undefined &&
+                        row.confidence !== null ? (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-[11px] font-medium ${
+                              row.confidence >= 80
+                                ? "bg-found/15 text-found"
+                                : row.confidence >= 50
+                                ? "bg-urgent/15 text-urgent"
+                                : "bg-white/[0.06] text-muted"
+                            }`}
+                          >
+                            {Math.round(row.confidence)}%
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-muted/50">—</span>
+                        )}
+                      </div>
                     )}
 
                     {/* Status */}

@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager};
 /// Bump whenever built-in tool defaults (flags, default_args, parser, updater) change
 /// so existing `tools.json` files reconcile automatically while preserving
 /// user-configured executable paths and custom tools.
-const TOOLS_SCHEMA_VERSION: u32 = 5;
+const TOOLS_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ToolsConfigFile {

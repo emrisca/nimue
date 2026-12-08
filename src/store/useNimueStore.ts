@@ -406,10 +406,19 @@ export const useNimueStore = create<NimueState>((set, get) => ({
 
   startScan: async (toolId, target, args) => {
     const tool = get().tools.find((t) => t.id === toolId);
+    const modeIdx = args.indexOf("--mode");
+    const isGhosttrackUsername =
+      toolId === "ghosttrack" &&
+      modeIdx !== -1 &&
+      args[modeIdx + 1]?.toLowerCase() === "username";
+    const resolvedView: ResultView = isGhosttrackUsername
+      ? "url_table"
+      : tool?.result_view ?? "url_table";
+
     set({
       activeTarget: target,
       activeToolName: tool?.name ?? toolId,
-      activeResultView: tool?.result_view ?? "url_table",
+      activeResultView: resolvedView,
       scanStatus: "running",
       scanStartedAt: Date.now(),
       scanDurationMs: null,

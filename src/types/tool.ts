@@ -1,4 +1,4 @@
-export type FlagKind = "boolean" | "number" | "string";
+export type FlagKind = "boolean" | "number" | "string" | "select";
 
 export type InputType = "text" | "file";
 
@@ -12,7 +12,9 @@ export type ParserType =
   | "exiftool_json"
   | "harvester_json"
   | "user_scanner_json"
-  | "maigret_json";
+  | "maigret_json"
+  | "ghosttrack_json"
+  | "social_analyzer_json";
 
 export interface FlagDefinition {
   id: string;
@@ -24,6 +26,7 @@ export interface FlagDefinition {
   placeholder?: string | null;
   min?: number | null;
   max?: number | null;
+  options?: string[] | null;
 }
 
 export type TrackMode = "release" | "commit";

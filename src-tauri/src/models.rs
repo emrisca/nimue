@@ -6,6 +6,7 @@ pub enum FlagKind {
     Boolean,
     Number,
     String,
+    Select,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -40,6 +41,8 @@ pub struct FlagDefinition {
     pub min: Option<f64>,
     #[serde(default)]
     pub max: Option<f64>,
+    #[serde(default)]
+    pub options: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub enum ParserType {
     HarvesterJson,
     UserScannerJson,
     MaigretJson,
+    GhosttrackJson,
+    SocialAnalyzerJson,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,6 +149,8 @@ pub struct ScanResult {
     pub category: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
     #[serde(default)]
     pub metadata: Option<String>,
 }

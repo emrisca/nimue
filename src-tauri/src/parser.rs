@@ -42,7 +42,9 @@ pub fn parse_output_line(
         ParserType::ExiftoolJson
         | ParserType::HarvesterJson
         | ParserType::UserScannerJson
-        | ParserType::MaigretJson => None,
+        | ParserType::MaigretJson
+        | ParserType::GhosttrackJson
+        | ParserType::SocialAnalyzerJson => None,
     }
 }
 
@@ -98,6 +100,7 @@ pub fn parse_exiftool_json(raw: &str) -> Vec<ScanResult> {
                 status: "Metadata".to_string(),
                 category: Some(group),
                 tags: Vec::new(),
+                confidence: None,
                 metadata: if multiple { source_file.clone() } else { None },
             });
         }
@@ -143,6 +146,7 @@ pub fn parse_harvester_json(raw: &str) -> Vec<ScanResult> {
                     status: "Found".to_string(),
                     category: Some(key.to_string()),
                     tags: Vec::new(),
+                    confidence: None,
                     metadata: None,
                 });
             }
@@ -274,6 +278,7 @@ fn user_scanner_obj_to_result(val: &serde_json::Value) -> Option<ScanResult> {
         status,
         category,
         tags: Vec::new(),
+        confidence: None,
         metadata,
     })
 }
@@ -436,6 +441,7 @@ pub fn parse_maigret_json(raw: &str, queried_username: &str) -> Vec<ScanResult> 
                 status: status_str,
                 category: primary_category,
                 tags,
+                confidence: None,
                 metadata: metadata_json,
             },
         ));
@@ -443,6 +449,229 @@ pub fn parse_maigret_json(raw: &str, queried_username: &str) -> Vec<ScanResult> 
 
     ranked.sort_by_key(|(rank, _)| *rank);
     ranked.into_iter().map(|(_, res)| res).collect()
+}
+
+/// Parses `scripts/ghosttrack_bridge.py` JSON output for `ip`, `phone`, and `username` modes.
+pub fn parse_ghosttrack_json(raw: &str) -> Vec<ScanResult> {
+    let trimmed = raw.trim();
+    // Locate the JSON object in case any log lines preceded it
+    let json_slice = match trimmed.find('{') {
+        Some(idx) => &trimmed[idx..],
+        None => return Vec::new(),
+    };
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+        return Vec::new();
+    };
+    let mode = val.get("mode").and_then(|v| v.as_str()).unwrap_or("ip");
+    let Some(items) = val.get("items").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    if mode == "username" {
+        return items
+            .iter()
+            .filter_map(|item| {
+                let obj = item.as_object()?;
+                let site = obj.get("site")?.as_str()?.trim().to_string();
+                let url = obj.get("url")?.as_str()?.trim().to_string();
+                let status = obj
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Found")
+                    .to_string();
+                Some(ScanResult {
+                    id: Uuid::new_v4().to_string(),
+                    site,
+                    url,
+                    status,
+                    category: None,
+                    tags: Vec::new(),
+                    confidence: None,
+                    metadata: None,
+                })
+            })
+            .collect();
+    }
+
+    // `ip` or `phone` -> Key/Value rows
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let group = obj
+                .get("group")
+                .and_then(|v| v.as_str())
+                .unwrap_or("General")
+                .to_string();
+            let key = obj.get("key")?.as_str()?.trim().to_string();
+            let value = obj.get("value")?.as_str()?.trim().to_string();
+            Some(ScanResult {
+                id: Uuid::new_v4().to_string(),
+                site: key,
+                url: value,
+                status: "Metadata".to_string(),
+                category: Some(group),
+                tags: Vec::new(),
+                confidence: None,
+                metadata: None,
+            })
+        })
+        .collect()
+}
+
+/// Parses `social-analyzer --output json` output (`{"detected": [...]}`).
+/// Extracts hostname-derived site name, profile link, confidence rate (0..100),
+/// status (`good`/`maybe`), category, and OpenGraph/page metadata.
+pub fn parse_social_analyzer_json(raw: &str) -> Vec<ScanResult> {
+    let trimmed = raw.trim();
+    let json_slice = match trimmed.find('{') {
+        Some(idx) => &trimmed[idx..],
+        None => return Vec::new(),
+    };
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+        return Vec::new();
+    };
+    let Some(detected) = val.get("detected").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut parsed: Vec<(f64, u64, ScanResult)> = Vec::new();
+
+    for item in detected {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let url = obj
+            .get("link")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if url.is_empty() {
+            continue;
+        }
+
+        let site = derive_site_from_url(&url);
+
+        let raw_status = obj
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("good")
+            .trim();
+        let status = match raw_status.to_lowercase().as_str() {
+            "good" => "Found".to_string(),
+            "maybe" => "Maybe".to_string(),
+            "bad" => "Not Found".to_string(),
+            other => other.to_string(),
+        };
+
+        // Parse rate like `"%100.0"` or `"75.5%"` or `100.0`
+        let confidence: Option<f64> = obj.get("rate").and_then(|v| {
+            if let Some(n) = v.as_f64() {
+                Some(n)
+            } else if let Some(s) = v.as_str() {
+                let cleaned = s.replace('%', "").trim().to_string();
+                cleaned.parse::<f64>().ok()
+            } else {
+                None
+            }
+        });
+
+        let category = obj
+            .get("type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unavailable"))
+            .map(|s| s.split('>').last().unwrap_or(s).trim().to_string());
+
+        let rank = obj.get("rank").and_then(|v| v.as_u64()).unwrap_or(u64::MAX);
+
+        // Build metadata ids map from title, language, country, and `metadata` array
+        let mut ids_map = serde_json::Map::new();
+        for field in ["title", "language", "country"] {
+            if let Some(s) = obj.get(field).and_then(|v| v.as_str()) {
+                let t = s.trim();
+                if !t.is_empty()
+                    && !t.eq_ignore_ascii_case("unavailable")
+                    && !t.eq_ignore_ascii_case("filtered")
+                {
+                    ids_map.insert(field.to_string(), serde_json::Value::String(t.to_string()));
+                }
+            }
+        }
+        if let Some(meta_arr) = obj.get("metadata").and_then(|v| v.as_array()) {
+            for m in meta_arr {
+                if let Some(m_obj) = m.as_object() {
+                    let key = m_obj
+                        .get("property")
+                        .or_else(|| m_obj.get("name"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let content = m_obj
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let (Some(k), Some(c)) = (key, content) {
+                        ids_map.insert(k.to_string(), serde_json::Value::String(c.to_string()));
+                    }
+                }
+            }
+        }
+
+        let metadata = if !ids_map.is_empty() {
+            Some(
+                serde_json::json!({
+                    "ids": ids_map,
+                    "rank": if rank == u64::MAX { None } else { Some(rank) },
+                })
+                .to_string(),
+            )
+        } else {
+            None
+        };
+
+        let conf_sort = confidence.unwrap_or(0.0);
+        parsed.push((
+            conf_sort,
+            rank,
+            ScanResult {
+                id: Uuid::new_v4().to_string(),
+                site,
+                url,
+                status,
+                category,
+                tags: Vec::new(),
+                confidence,
+                metadata,
+            },
+        ));
+    }
+
+    // Sort highest confidence first, then lowest Alexa/site rank
+    parsed.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    parsed.into_iter().map(|(_, _, r)| r).collect()
+}
+
+fn derive_site_from_url(url: &str) -> String {
+    let without_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let host = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or(without_scheme)
+        .strip_prefix("www.")
+        .unwrap_or(without_scheme.split('/').next().unwrap_or(without_scheme));
+    host.to_string()
 }
 
 fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
@@ -456,6 +685,7 @@ fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
         status: "Found".to_string(),
         category: None,
         tags: Vec::new(),
+        confidence: None,
         metadata: None,
     })
 }
@@ -487,6 +717,7 @@ fn parse_regex_line(pattern: Option<&str>, line: &str) -> Option<ScanResult> {
         status,
         category: None,
         tags: Vec::new(),
+        confidence: None,
         metadata: None,
     })
 }
@@ -521,6 +752,7 @@ fn parse_json_line(line: &str) -> Option<ScanResult> {
         status,
         category,
         tags: Vec::new(),
+        confidence: None,
         metadata: None,
     })
 }
@@ -541,6 +773,7 @@ fn parse_csv_line(line: &str) -> Option<ScanResult> {
                     status: "Found".to_string(),
                     category: None,
                     tags: Vec::new(),
+                    confidence: None,
                     metadata: None,
                 });
             }
@@ -732,5 +965,40 @@ mod tests {
         assert_eq!(meta["ids"]["fullname"], "The Octocat");
         assert!(meta["ids"].get("_extractor").is_none());
         assert_eq!(meta["discovered_usernames"][0], "octocat_alt");
+    }
+
+    #[test]
+    fn parses_ghosttrack_ip_and_username_json() {
+        let ip_json = r#"{"mode":"ip","target":"8.8.8.8","items":[{"group":"Location","key":"City","value":"San Jose"},{"group":"GPS","key":"GPSLatitude","value":"37.339"},{"group":"GPS","key":"GPSLongitude","value":"-121.895"}]}"#;
+        let ip_rows = parse_ghosttrack_json(ip_json);
+        assert_eq!(ip_rows.len(), 3);
+        assert_eq!(ip_rows[0].category.as_deref(), Some("Location"));
+        assert_eq!(ip_rows[0].site, "City");
+        assert_eq!(ip_rows[0].url, "San Jose");
+
+        let user_json = r#"{"mode":"username","target":"octocat","items":[{"site":"GitHub","url":"https://www.github.com/octocat","status":"Found"}]}"#;
+        let user_rows = parse_ghosttrack_json(user_json);
+        assert_eq!(user_rows.len(), 1);
+        assert_eq!(user_rows[0].site, "GitHub");
+        assert_eq!(user_rows[0].status, "Found");
+    }
+
+    #[test]
+    fn parses_social_analyzer_json_with_confidence_and_metadata() {
+        let sa_json = r#"{"detected":[
+            {"link":"https://facebook.com/octocat","rate":"%100.0","status":"good","rank":6,"country":"United States","language":"English","title":"Octocat","type":"Tech > Social Networks","metadata":[{"property":"og:title","content":"Octocat Profile"}]},
+            {"link":"https://example.org/octocat","rate":"%62.5","status":"maybe","rank":20,"type":"unavailable","metadata":[]}
+        ]}"#;
+        let rows = parse_social_analyzer_json(sa_json);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].site, "facebook.com");
+        assert_eq!(rows[0].confidence, Some(100.0));
+        assert_eq!(rows[0].status, "Found");
+        assert_eq!(rows[0].category.as_deref(), Some("Social Networks"));
+        let meta: serde_json::Value =
+            serde_json::from_str(rows[0].metadata.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["ids"]["og:title"], "Octocat Profile");
+        assert_eq!(rows[1].confidence, Some(62.5));
+        assert_eq!(rows[1].status, "Maybe");
     }
 }
