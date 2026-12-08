@@ -659,7 +659,7 @@ export function NewScanView() {
                               value={opt}
                               className="bg-sidebar text-white"
                             >
-                              {opt}
+                              {opt === "" ? "None" : opt}
                             </option>
                           ))}
                         </select>
