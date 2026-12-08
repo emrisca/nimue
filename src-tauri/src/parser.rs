@@ -247,6 +247,26 @@ fn user_scanner_obj_to_result(val: &serde_json::Value) -> Option<ScanResult> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let metadata = obj
+        .get("extra")
+        .and_then(|v| v.as_object())
+        .filter(|m| !m.is_empty())
+        .map(|m| {
+            let mut ids_map = serde_json::Map::new();
+            for (k, v) in m {
+                let text = match v {
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    other => other.to_string(),
+                };
+                if !text.is_empty() {
+                    ids_map.insert(k.clone(), serde_json::Value::String(text));
+                }
+            }
+            serde_json::json!({ "ids": ids_map }).to_string()
+        });
+
     Some(ScanResult {
         id: Uuid::new_v4().to_string(),
         site,
@@ -254,7 +274,7 @@ fn user_scanner_obj_to_result(val: &serde_json::Value) -> Option<ScanResult> {
         status,
         category,
         tags: Vec::new(),
-        metadata: None,
+        metadata,
     })
 }
 
