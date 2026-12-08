@@ -12,8 +12,8 @@ use interactive::{
 };
 
 use manager::{
-    check_ghunt_auth, install_tool, list_tool_manager_status, uninstall_tool,
-    wipe_all_managed_tools,
+    check_ghunt_auth, detect_installed_browsers, install_tool, list_tool_manager_status,
+    uninstall_tool, wipe_all_managed_tools,
 };
 use models::{ScanRecord, ScanSummary, ToolDefinition, UpdaterSettings};
 use runner::{cancel_scan, run_tool_scan, test_tool_connection, RunnerState};
@@ -125,6 +125,7 @@ pub fn run() {
             uninstall_tool,
             wipe_all_managed_tools,
             check_ghunt_auth,
+            detect_installed_browsers,
             start_interactive_command,
             send_interactive_input,
             stop_interactive_command,

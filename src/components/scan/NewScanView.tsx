@@ -20,6 +20,7 @@ import { useNimueStore } from "../../store/useNimueStore";
 import { formatDuration, parseExtraArgs } from "../../lib/format";
 import {
   checkGhuntAuth,
+  detectInstalledBrowsers,
   pickDirectory,
   pickTargetFiles,
   subscribeFileDrop,
@@ -86,12 +87,26 @@ export function NewScanView() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [ghuntAuth, setGhuntAuth] = useState<GhuntAuthStatus | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [installedBrowsers, setInstalledBrowsers] = useState<
+    { id: string; label: string }[] | null
+  >(null);
   const [flagValues, setFlagValues] = useState<
     Record<string, boolean | number | string>
   >({});
   const [extraFlags, setExtraFlags] = useState("");
   const [elapsedMs, setElapsedMs] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Detect installed yt-dlp-supported browsers when a tool exposes `cookies_from_browser`
+  useEffect(() => {
+    const hasBrowserFlag = selectedTool?.supported_flags.some(
+      (f) => f.id === "cookies_from_browser"
+    );
+    if (!hasBrowserFlag) return;
+    void detectInstalledBrowsers()
+      .then((list) => setInstalledBrowsers(list))
+      .catch(() => setInstalledBrowsers(null));
+  }, [selectedTool]);
 
   // Check GHunt session auth whenever GHunt is selected
   useEffect(() => {
@@ -653,15 +668,33 @@ export function NewScanView() {
                           }
                           className="w-full h-8 px-2 rounded-md bg-bg border border-border text-[13px] font-mono text-white outline-none focus:border-brand transition-colors duration-150"
                         >
-                          {(flag.options ?? []).map((opt) => (
-                            <option
-                              key={opt}
-                              value={opt}
-                              className="bg-sidebar text-white"
-                            >
-                              {opt === "" ? "None" : opt}
-                            </option>
-                          ))}
+                          {flag.id === "cookies_from_browser" &&
+                          installedBrowsers !== null ? (
+                            <>
+                              <option value="" className="bg-sidebar text-white">
+                                None
+                              </option>
+                              {installedBrowsers.map((b) => (
+                                <option
+                                  key={b.id}
+                                  value={b.id}
+                                  className="bg-sidebar text-white"
+                                >
+                                  {b.label} ({b.id})
+                                </option>
+                              ))}
+                            </>
+                          ) : (
+                            (flag.options ?? []).map((opt) => (
+                              <option
+                                key={opt}
+                                value={opt}
+                                className="bg-sidebar text-white"
+                              >
+                                {opt === "" ? "None" : opt}
+                              </option>
+                            ))
+                          )}
                         </select>
                       </>
                     ) : (

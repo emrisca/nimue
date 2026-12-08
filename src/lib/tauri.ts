@@ -190,6 +190,13 @@ export async function checkGhuntAuth(): Promise<GhuntAuthStatus> {
   return invoke<GhuntAuthStatus>("check_ghunt_auth");
 }
 
+export async function detectInstalledBrowsers(): Promise<
+  { id: string; label: string }[]
+> {
+  if (!isTauriRuntime()) return [];
+  return invoke<{ id: string; label: string }[]>("detect_installed_browsers");
+}
+
 export async function startInteractiveCommand(
   toolId: string,
   args: string[]

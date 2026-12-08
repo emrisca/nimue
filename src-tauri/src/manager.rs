@@ -993,6 +993,118 @@ pub fn wipe_all_managed_tools(app: AppHandle) -> Result<ManagerOverview, String>
     list_tool_manager_status(app)
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DetectedBrowser {
+    pub id: String,
+    pub label: String,
+}
+
+#[tauri::command]
+pub fn detect_installed_browsers() -> Vec<DetectedBrowser> {
+    let home = std::env::var("HOME").unwrap_or_default();
+
+    #[cfg(target_os = "macos")]
+    let candidates: Vec<(&str, &str, Vec<String>)> = vec![
+        (
+            "chrome",
+            "Google Chrome",
+            vec![
+                "/Applications/Google Chrome.app".to_string(),
+                format!("{home}/Applications/Google Chrome.app"),
+                format!("{home}/Library/Application Support/Google/Chrome"),
+            ],
+        ),
+        (
+            "safari",
+            "Safari",
+            vec![
+                "/Applications/Safari.app".to_string(),
+                "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app".to_string(),
+                format!("{home}/Library/Safari"),
+            ],
+        ),
+        (
+            "firefox",
+            "Firefox",
+            vec![
+                "/Applications/Firefox.app".to_string(),
+                format!("{home}/Applications/Firefox.app"),
+                format!("{home}/Library/Application Support/Firefox"),
+            ],
+        ),
+        (
+            "brave",
+            "Brave Browser",
+            vec![
+                "/Applications/Brave Browser.app".to_string(),
+                format!("{home}/Applications/Brave Browser.app"),
+                format!("{home}/Library/Application Support/BraveSoftware/Brave-Browser"),
+            ],
+        ),
+        (
+            "edge",
+            "Microsoft Edge",
+            vec![
+                "/Applications/Microsoft Edge.app".to_string(),
+                format!("{home}/Applications/Microsoft Edge.app"),
+                format!("{home}/Library/Application Support/Microsoft Edge"),
+            ],
+        ),
+        (
+            "chromium",
+            "Chromium",
+            vec![
+                "/Applications/Chromium.app".to_string(),
+                format!("{home}/Library/Application Support/Chromium"),
+            ],
+        ),
+        (
+            "opera",
+            "Opera",
+            vec![
+                "/Applications/Opera.app".to_string(),
+                format!("{home}/Library/Application Support/com.operasoftware.Opera"),
+            ],
+        ),
+        (
+            "vivaldi",
+            "Vivaldi",
+            vec![
+                "/Applications/Vivaldi.app".to_string(),
+                format!("{home}/Library/Application Support/Vivaldi"),
+            ],
+        ),
+        (
+            "whale",
+            "Naver Whale",
+            vec![
+                "/Applications/Whale.app".to_string(),
+                format!("{home}/Library/Application Support/Naver/Whale"),
+            ],
+        ),
+    ];
+
+    #[cfg(not(target_os = "macos"))]
+    let candidates: Vec<(&str, &str, Vec<String>)> = vec![
+        ("chrome", "Google Chrome", vec![format!("{home}/.config/google-chrome")]),
+        ("firefox", "Firefox", vec![format!("{home}/.mozilla/firefox")]),
+        ("brave", "Brave Browser", vec![format!("{home}/.config/BraveSoftware/Brave-Browser")]),
+        ("chromium", "Chromium", vec![format!("{home}/.config/chromium")]),
+        ("edge", "Microsoft Edge", vec![format!("{home}/.config/microsoft-edge")]),
+        ("opera", "Opera", vec![format!("{home}/.config/opera")]),
+        ("vivaldi", "Vivaldi", vec![format!("{home}/.config/vivaldi")]),
+    ];
+
+    candidates
+        .into_iter()
+        .filter(|(_, _, paths)| paths.iter().any(|p| Path::new(p).exists()))
+        .map(|(id, label, _)| DetectedBrowser {
+            id: id.to_string(),
+            label: label.to_string(),
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn check_ghunt_auth() -> GhuntAuthStatus {
     let home = std::env::var("HOME").unwrap_or_default();
