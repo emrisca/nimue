@@ -1,0 +1,104 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import type { ToolDefinition, ToolTestResult } from "../types/tool";
+import type {
+  ScanCompleteEvent,
+  ScanOutputEvent,
+  ScanRecord,
+  ScanResultEvent,
+  ScanStatusEvent,
+  ScanSummary,
+} from "../types/scan";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function runToolScan(
+  toolId: string,
+  target: string,
+  args: string[]
+): Promise<string> {
+  return invoke<string>("run_tool_scan", {
+    toolId,
+    target,
+    args,
+  });
+}
+
+export async function cancelScan(scanId: string): Promise<boolean> {
+  return invoke<boolean>("cancel_scan", { scanId });
+}
+
+export async function testToolConnection(
+  toolId: string,
+  executableOverride?: string
+): Promise<ToolTestResult> {
+  return invoke<ToolTestResult>("test_tool_connection", {
+    toolId,
+    executableOverride: executableOverride ?? null,
+  });
+}
+
+export async function listTools(): Promise<ToolDefinition[]> {
+  return invoke<ToolDefinition[]>("list_tools");
+}
+
+export async function updateTool(tool: ToolDefinition): Promise<ToolDefinition[]> {
+  return invoke<ToolDefinition[]>("update_tool", { tool });
+}
+
+export async function resetTools(): Promise<ToolDefinition[]> {
+  return invoke<ToolDefinition[]>("reset_tools");
+}
+
+export async function listScanHistory(): Promise<ScanSummary[]> {
+  return invoke<ScanSummary[]>("list_scan_history");
+}
+
+export async function getScanRecord(scanId: string): Promise<ScanRecord> {
+  return invoke<ScanRecord>("get_scan_record", { scanId });
+}
+
+export async function deleteScanRecord(scanId: string): Promise<void> {
+  return invoke<void>("delete_scan_record", { scanId });
+}
+
+export async function getAppDataPath(): Promise<string> {
+  return invoke<string>("get_app_data_path");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await openUrl(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+export async function pickExecutableFile(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await openDialog({
+    multiple: false,
+    directory: false,
+    title: "Select Tool Executable or Python Binary",
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function subscribeScanEvents(handlers: {
+  onOutput: (event: ScanOutputEvent) => void;
+  onResult: (event: ScanResultEvent) => void;
+  onStatus: (event: ScanStatusEvent) => void;
+  onComplete: (event: ScanCompleteEvent) => void;
+}): Promise<UnlistenFn[]> {
+  if (!isTauriRuntime()) return [];
+  return Promise.all([
+    listen<ScanOutputEvent>("scan:output", (e) => handlers.onOutput(e.payload)),
+    listen<ScanResultEvent>("scan:result", (e) => handlers.onResult(e.payload)),
+    listen<ScanStatusEvent>("scan:status", (e) => handlers.onStatus(e.payload)),
+    listen<ScanCompleteEvent>("scan:complete", (e) => handlers.onComplete(e.payload)),
+  ]);
+}

@@ -1,0 +1,324 @@
+import { create } from "zustand";
+import type { ToolDefinition } from "../types/tool";
+import type { LogEntry, ScanRecord, ScanResult, ScanStatus, ScanSummary } from "../types/scan";
+import * as tauri from "../lib/tauri";
+
+export type NavView = "scan" | "history" | "settings";
+
+const FALLBACK_SHERLOCK: ToolDefinition = {
+  id: "sherlock",
+  name: "Sherlock",
+  description: "Hunt down social media accounts by username across 400+ social networks.",
+  executable: "sherlock",
+  default_args: ["--print-found", "--no-txt"],
+  version_args: ["--version"],
+  target_placeholder: "Enter username (e.g. johndoe)",
+  supported_flags: [
+    {
+      id: "timeout",
+      label: "Request Timeout (s)",
+      flag: "--timeout",
+      kind: "number",
+      description: "Time (in seconds) to wait for response to requests.",
+      default_value: 10,
+      placeholder: "10",
+      min: 1,
+      max: 120,
+    },
+    {
+      id: "nsfw",
+      label: "Include NSFW Sites",
+      flag: "--nsfw",
+      kind: "boolean",
+      description: "Include checking of NSFW sites from default list.",
+      default_value: false,
+    },
+    {
+      id: "proxy",
+      label: "Proxy URL",
+      flag: "--proxy",
+      kind: "string",
+      description: "Make requests over a proxy (e.g. socks5://127.0.0.1:1080).",
+      default_value: "",
+      placeholder: "socks5://127.0.0.1:1080",
+    },
+    {
+      id: "site",
+      label: "Specific Site",
+      flag: "--site",
+      kind: "string",
+      description: "Limit analysis to just the listed site (e.g. GitHub).",
+      default_value: "",
+      placeholder: "GitHub",
+    },
+    {
+      id: "tor",
+      label: "Use Tor",
+      flag: "--tor",
+      kind: "boolean",
+      description: "Make requests over Tor (requires local Tor installation).",
+      default_value: false,
+    },
+  ],
+  parser_type: "sherlock_line",
+  docs_url: "https://github.com/sherlock-project/sherlock",
+};
+
+interface NimueState {
+  activeView: NavView;
+  commandPaletteOpen: boolean;
+  terminalOpen: boolean;
+
+  tools: ToolDefinition[];
+  selectedToolId: string;
+  appDataPath: string;
+
+  // Active scan state
+  activeScanId: string | null;
+  activeTarget: string;
+  activeToolName: string;
+  scanStatus: ScanStatus | "idle";
+  scanStartedAt: number | null;
+  scanDurationMs: number | null;
+  scanError: string | null;
+  results: ScanResult[];
+  logs: LogEntry[];
+
+  // History state
+  history: ScanSummary[];
+  selectedHistoryRecord: ScanRecord | null;
+  historyLoading: boolean;
+
+  // Actions
+  setActiveView: (view: NavView) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setTerminalOpen: (open: boolean) => void;
+  toggleTerminal: () => void;
+  setSelectedToolId: (toolId: string) => void;
+
+  initialize: () => Promise<void>;
+  refreshHistory: () => Promise<void>;
+  loadHistoryRecord: (scanId: string) => Promise<void>;
+  deleteHistoryRecord: (scanId: string) => Promise<void>;
+  clearSelectedHistory: () => void;
+
+  saveToolConfig: (tool: ToolDefinition) => Promise<void>;
+  resetToolConfigs: () => Promise<void>;
+
+  startScan: (toolId: string, target: string, args: string[]) => Promise<void>;
+  stopScan: () => Promise<void>;
+  clearActiveScan: () => void;
+
+  // Internal event handlers
+  appendLog: (scanId: string, entry: LogEntry) => void;
+  appendResult: (scanId: string, result: ScanResult) => void;
+  handleStatusEvent: (scanId: string, status: ScanStatus, message?: string | null) => void;
+  handleCompleteEvent: (
+    scanId: string,
+    status: ScanStatus,
+    durationMs: number,
+    error?: string | null
+  ) => void;
+}
+
+export const useNimueStore = create<NimueState>((set, get) => ({
+  activeView: "scan",
+  commandPaletteOpen: false,
+  terminalOpen: false,
+
+  tools: [FALLBACK_SHERLOCK],
+  selectedToolId: "sherlock",
+  appDataPath: "",
+
+  activeScanId: null,
+  activeTarget: "",
+  activeToolName: "Sherlock",
+  scanStatus: "idle",
+  scanStartedAt: null,
+  scanDurationMs: null,
+  scanError: null,
+  results: [],
+  logs: [],
+
+  history: [],
+  selectedHistoryRecord: null,
+  historyLoading: false,
+
+  setActiveView: (view) => set({ activeView: view }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setTerminalOpen: (open) => set({ terminalOpen: open }),
+  toggleTerminal: () => set((s) => ({ terminalOpen: !s.terminalOpen })),
+  setSelectedToolId: (toolId) => set({ selectedToolId: toolId }),
+
+  initialize: async () => {
+    if (!tauri.isTauriRuntime()) {
+      set({ tools: [FALLBACK_SHERLOCK], selectedToolId: "sherlock" });
+      return;
+    }
+    try {
+      const [tools, history, dataPath] = await Promise.all([
+        tauri.listTools(),
+        tauri.listScanHistory(),
+        tauri.getAppDataPath(),
+      ]);
+      set({
+        tools: tools.length > 0 ? tools : [FALLBACK_SHERLOCK],
+        selectedToolId: tools[0]?.id ?? "sherlock",
+        history,
+        appDataPath: dataPath,
+      });
+    } catch (err) {
+      console.error("Failed to initialize Nimue state:", err);
+    }
+  },
+
+  refreshHistory: async () => {
+    if (!tauri.isTauriRuntime()) return;
+    set({ historyLoading: true });
+    try {
+      const history = await tauri.listScanHistory();
+      set({ history, historyLoading: false });
+    } catch {
+      set({ historyLoading: false });
+    }
+  },
+
+  loadHistoryRecord: async (scanId) => {
+    if (!tauri.isTauriRuntime()) return;
+    try {
+      const record = await tauri.getScanRecord(scanId);
+      set({ selectedHistoryRecord: record });
+    } catch (err) {
+      console.error("Failed to load scan record:", err);
+    }
+  },
+
+  deleteHistoryRecord: async (scanId) => {
+    if (!tauri.isTauriRuntime()) return;
+    await tauri.deleteScanRecord(scanId);
+    const currentSelected = get().selectedHistoryRecord;
+    set((s) => ({
+      history: s.history.filter((h) => h.id !== scanId),
+      selectedHistoryRecord: currentSelected?.id === scanId ? null : currentSelected,
+    }));
+  },
+
+  clearSelectedHistory: () => set({ selectedHistoryRecord: null }),
+
+  saveToolConfig: async (tool) => {
+    if (!tauri.isTauriRuntime()) {
+      set((s) => ({
+        tools: s.tools.map((t) => (t.id === tool.id ? tool : t)),
+      }));
+      return;
+    }
+    const updated = await tauri.updateTool(tool);
+    set({ tools: updated });
+  },
+
+  resetToolConfigs: async () => {
+    if (!tauri.isTauriRuntime()) {
+      set({ tools: [FALLBACK_SHERLOCK], selectedToolId: "sherlock" });
+      return;
+    }
+    const defaults = await tauri.resetTools();
+    set({ tools: defaults, selectedToolId: defaults[0]?.id ?? "sherlock" });
+  },
+
+  startScan: async (toolId, target, args) => {
+    const tool = get().tools.find((t) => t.id === toolId);
+    set({
+      activeTarget: target,
+      activeToolName: tool?.name ?? toolId,
+      scanStatus: "running",
+      scanStartedAt: Date.now(),
+      scanDurationMs: null,
+      scanError: null,
+      results: [],
+      logs: [],
+    });
+
+    if (!tauri.isTauriRuntime()) {
+      set({
+        scanStatus: "failed",
+        scanError: "Desktop Tauri runtime required to spawn local CLI tools.",
+      });
+      return;
+    }
+
+    try {
+      const scanId = await tauri.runToolScan(toolId, target, args);
+      set({ activeScanId: scanId });
+    } catch (err) {
+      const message = typeof err === "string" ? err : String(err);
+      set({
+        activeScanId: null,
+        scanStatus: "failed",
+        scanError: message,
+        logs: [
+          {
+            timestamp: new Date().toISOString(),
+            stream: "stderr",
+            line: message,
+          },
+        ],
+      });
+    }
+  },
+
+  stopScan: async () => {
+    const scanId = get().activeScanId;
+    if (!scanId || !tauri.isTauriRuntime()) return;
+    try {
+      await tauri.cancelScan(scanId);
+    } catch (err) {
+      console.error("Failed to cancel scan:", err);
+    }
+  },
+
+  clearActiveScan: () => {
+    if (get().scanStatus === "running") return;
+    set({
+      activeScanId: null,
+      activeTarget: "",
+      scanStatus: "idle",
+      scanStartedAt: null,
+      scanDurationMs: null,
+      scanError: null,
+      results: [],
+      logs: [],
+    });
+  },
+
+  appendLog: (scanId, entry) => {
+    const activeId = get().activeScanId;
+    if (activeId && activeId !== scanId) return;
+    set((s) => ({ logs: [...s.logs, entry] }));
+  },
+
+  appendResult: (scanId, result) => {
+    const activeId = get().activeScanId;
+    if (activeId && activeId !== scanId) return;
+    set((s) => ({ results: [...s.results, result] }));
+  },
+
+  handleStatusEvent: (scanId, status, message) => {
+    const activeId = get().activeScanId;
+    if (activeId && activeId !== scanId) return;
+    set((s) => ({
+      scanStatus: status,
+      scanError: status === "failed" ? message ?? s.scanError : s.scanError,
+    }));
+  },
+
+  handleCompleteEvent: (scanId, status, durationMs, error) => {
+    const activeId = get().activeScanId;
+    if (activeId && activeId !== scanId) return;
+    set({
+      scanStatus: status,
+      scanDurationMs: durationMs,
+      scanError: error ?? null,
+    });
+    void get().refreshHistory();
+  },
+}));

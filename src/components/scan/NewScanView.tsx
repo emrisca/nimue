@@ -1,0 +1,408 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Loader2,
+  Play,
+  SlidersHorizontal,
+  Square,
+  XCircle,
+} from "lucide-react";
+import { useNimueStore } from "../../store/useNimueStore";
+import { formatDuration, parseExtraArgs } from "../../lib/format";
+import { ResultsTable } from "./ResultsTable";
+import { TerminalDrawer } from "./TerminalDrawer";
+
+export function NewScanView() {
+  const {
+    tools,
+    selectedToolId,
+    setSelectedToolId,
+    scanStatus,
+    scanStartedAt,
+    scanDurationMs,
+    scanError,
+    activeTarget,
+    activeToolName,
+    results,
+    logs,
+    terminalOpen,
+    toggleTerminal,
+    startScan,
+    stopScan,
+    clearActiveScan,
+  } = useNimueStore();
+
+  const selectedTool = useMemo(
+    () => tools.find((t) => t.id === selectedToolId) ?? tools[0],
+    [tools, selectedToolId]
+  );
+
+  const [target, setTarget] = useState("");
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [flagValues, setFlagValues] = useState<
+    Record<string, boolean | number | string>
+  >({});
+  const [extraFlags, setExtraFlags] = useState("");
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Initialize default flag values when switching tools
+  useEffect(() => {
+    if (!selectedTool) return;
+    const defaults: Record<string, boolean | number | string> = {};
+    for (const f of selectedTool.supported_flags) {
+      if (f.default_value !== undefined && f.default_value !== null) {
+        defaults[f.id] = f.default_value;
+      } else if (f.kind === "boolean") {
+        defaults[f.id] = false;
+      } else {
+        defaults[f.id] = "";
+      }
+    }
+    setFlagValues(defaults);
+  }, [selectedTool]);
+
+  // Live elapsed timer
+  useEffect(() => {
+    if (scanStatus !== "running" || !scanStartedAt) {
+      if (scanDurationMs !== null) {
+        setElapsedMs(scanDurationMs);
+      }
+      return;
+    }
+    setElapsedMs(Date.now() - scanStartedAt);
+    const id = setInterval(() => {
+      setElapsedMs(Date.now() - scanStartedAt);
+    }, 500);
+    return () => clearInterval(id);
+  }, [scanStatus, scanStartedAt, scanDurationMs]);
+
+  const builtArgs = useMemo(() => {
+    if (!selectedTool) return [];
+    const args: string[] = [];
+    for (const f of selectedTool.supported_flags) {
+      const val = flagValues[f.id];
+      if (f.kind === "boolean") {
+        if (val === true) {
+          args.push(f.flag);
+        }
+      } else if (f.kind === "number") {
+        if (val !== "" && val !== undefined && !Number.isNaN(Number(val))) {
+          args.push(f.flag, String(val));
+        }
+      } else if (f.kind === "string") {
+        const s = String(val ?? "").trim();
+        if (s.length > 0) {
+          args.push(f.flag, s);
+        }
+      }
+    }
+    if (extraFlags.trim().length > 0) {
+      args.push(...parseExtraArgs(extraFlags));
+    }
+    return args;
+  }, [selectedTool, flagValues, extraFlags]);
+
+  const commandPreview = useMemo(() => {
+    if (!selectedTool) return "";
+    const parts = [
+      selectedTool.executable,
+      ...selectedTool.default_args,
+      ...builtArgs,
+      target.trim() || "<target>",
+    ];
+    return parts.join(" ");
+  }, [selectedTool, builtArgs, target]);
+
+  const isRunning = scanStatus === "running";
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTool) return;
+    if (isRunning) {
+      await stopScan();
+      return;
+    }
+    const trimmed = target.trim();
+    if (!trimmed) {
+      inputRef.current?.focus();
+      return;
+    }
+    await startScan(selectedTool.id, trimmed, builtArgs);
+  };
+
+  return (
+    <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
+      {/* Top Header */}
+      <header className="h-12 px-6 flex items-center justify-between border-b border-border shrink-0">
+        <div className="flex items-center gap-3">
+          <h1 className="text-[16px] font-semibold tracking-tight text-white">
+            New Scan
+          </h1>
+          <span className="text-[12px] text-muted">
+            {selectedTool?.description}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 text-[12px]">
+          {scanStatus !== "idle" && (
+            <div className="flex items-center gap-2 font-mono">
+              <StatusBadge status={scanStatus} />
+              <span className="text-muted flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                {formatDuration(elapsedMs)}
+              </span>
+              <span className="text-white">
+                {results.length} found
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-3 overflow-hidden">
+        {/* Target & Action Bar */}
+        <form onSubmit={handleSubmit} className="space-y-2 shrink-0">
+          <div className="flex items-center gap-2">
+            {/* Tool Selector */}
+            <select
+              value={selectedTool?.id ?? ""}
+              disabled={isRunning}
+              onChange={(e) => setSelectedToolId(e.target.value)}
+              aria-label="Select OSINT tool"
+              className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150"
+            >
+              {tools.map((t) => (
+                <option key={t.id} value={t.id} className="bg-sidebar text-white">
+                  {t.name}
+                </option>
+              ))}
+            </select>
+
+            {/* Target Input */}
+            <input
+              ref={inputRef}
+              type="text"
+              value={target}
+              disabled={isRunning}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder={
+                selectedTool?.target_placeholder ?? "Enter target identifier..."
+              }
+              className="flex-1 h-9 px-3 rounded-md bg-sidebar border border-border text-[14px] text-white placeholder:text-muted outline-none focus:border-brand disabled:opacity-60 font-mono transition-colors duration-150"
+            />
+
+            {/* Options Toggle */}
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((v) => !v)}
+              className={`h-9 px-3 rounded-md border text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150 ${
+                optionsOpen
+                  ? "bg-white/[0.06] border-border-strong text-white"
+                  : "bg-transparent border-border text-muted hover:text-white hover:bg-white/[0.03]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Options</span>
+              {optionsOpen ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {/* Start / Cancel Primary Action */}
+            {isRunning ? (
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-md bg-high hover:bg-high/90 text-white text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Cancel Scan</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!target.trim()}
+                className="h-9 px-4 rounded-md bg-brand hover:bg-brand-hover disabled:opacity-40 disabled:pointer-events-none text-white text-[13px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Start Scan</span>
+              </button>
+            )}
+          </div>
+
+          {/* Collapsible Flag Controls */}
+          {optionsOpen && selectedTool && (
+            <div className="p-3 rounded-md bg-sidebar border border-border space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {selectedTool.supported_flags.map((flag) => (
+                  <div key={flag.id} className="space-y-1">
+                    {flag.kind === "boolean" ? (
+                      <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          disabled={isRunning}
+                          checked={Boolean(flagValues[flag.id])}
+                          onChange={(e) =>
+                            setFlagValues((prev) => ({
+                              ...prev,
+                              [flag.id]: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 accent-brand rounded-sm"
+                        />
+                        <span>
+                          <span className="block text-[12px] font-medium text-white">
+                            {flag.label}{" "}
+                            <span className="font-mono text-muted">
+                              {flag.flag}
+                            </span>
+                          </span>
+                          <span className="block text-[11px] text-muted">
+                            {flag.description}
+                          </span>
+                        </span>
+                      </label>
+                    ) : (
+                      <>
+                        <label className="flex items-center justify-between text-[12px] font-medium text-white">
+                          <span>{flag.label}</span>
+                          <span className="font-mono text-[11px] text-muted">
+                            {flag.flag}
+                          </span>
+                        </label>
+                        <input
+                          type={flag.kind === "number" ? "number" : "text"}
+                          min={flag.min ?? undefined}
+                          max={flag.max ?? undefined}
+                          disabled={isRunning}
+                          value={String(flagValues[flag.id] ?? "")}
+                          placeholder={flag.placeholder ?? ""}
+                          onChange={(e) =>
+                            setFlagValues((prev) => ({
+                              ...prev,
+                              [flag.id]:
+                                flag.kind === "number"
+                                  ? e.target.value === ""
+                                    ? ""
+                                    : Number(e.target.value)
+                                  : e.target.value,
+                            }))
+                          }
+                          className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
+                        />
+                      </>
+                    )}
+                  </div>
+                ))}
+
+                {/* Extra custom flags */}
+                <div className="space-y-1">
+                  <label className="flex items-center justify-between text-[12px] font-medium text-white">
+                    <span>Extra CLI Flags</span>
+                    <span className="font-mono text-[11px] text-muted">
+                      raw
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    disabled={isRunning}
+                    value={extraFlags}
+                    onChange={(e) => setExtraFlags(e.target.value)}
+                    placeholder="--verbose --local"
+                    className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
+                  />
+                </div>
+              </div>
+
+              {/* Command Preview */}
+              <div className="pt-2 border-t border-border flex items-center justify-between gap-2 text-[12px]">
+                <span className="text-muted shrink-0">Command:</span>
+                <code className="flex-1 font-mono text-[12px] text-white/80 truncate">
+                  {commandPreview}
+                </code>
+              </div>
+            </div>
+          )}
+        </form>
+
+        {/* Error Banner */}
+        {scanError && (
+          <div className="px-3 py-2 rounded-md bg-high/10 border border-high/30 flex items-center justify-between gap-3 text-[13px] text-high shrink-0">
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span className="truncate">{scanError}</span>
+            </span>
+            {!isRunning && (
+              <button
+                type="button"
+                onClick={clearActiveScan}
+                className="text-[12px] underline shrink-0 hover:text-white"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Live Results Table */}
+        <ResultsTable
+          results={results}
+          target={activeTarget || target}
+          toolName={activeToolName || selectedTool?.name || "scan"}
+          emptyMessage={
+            isRunning
+              ? `Scanning "${activeTarget}" with ${activeToolName}... Matches will stream here in real time.`
+              : "Enter a target above and press Enter or Start Scan."
+          }
+        />
+      </div>
+
+      {/* Collapsible Raw Terminal Drawer */}
+      <TerminalDrawer
+        logs={logs}
+        open={terminalOpen}
+        onToggle={toggleTerminal}
+      />
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  if (status === "running") {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-brand/15 text-brand text-[11px] font-medium">
+        <Loader2 className="w-3 h-3 animate-spin" />
+        Running
+      </span>
+    );
+  }
+  if (status === "completed") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-brand/15 text-brand text-[11px] font-medium">
+        <CheckCircle2 className="w-3 h-3" />
+        Completed
+      </span>
+    );
+  }
+  if (status === "canceled") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-canceled/30 text-muted text-[11px] font-medium">
+        <XCircle className="w-3 h-3" />
+        Canceled
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-high/15 text-high text-[11px] font-medium">
+      <AlertCircle className="w-3 h-3" />
+      Failed
+    </span>
+  );
+}
