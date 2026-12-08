@@ -1158,13 +1158,23 @@ pub fn default_tools() -> Vec<ToolDefinition> {
 /// `/path/to/venv/bin/sherlock`, or `python3 -m sherlock`) into
 /// `(program, prefix_args)`. Respects simple single/double quotes.
 pub fn split_command_string(input: &str) -> Result<(String, Vec<String>), String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Executable command cannot be empty".to_string());
+    }
+    // If the entire string is an existing file path (e.g. macOS `Application Support`
+    // containing spaces without quotes), treat it as a single executable path.
+    if std::path::Path::new(trimmed).is_file() {
+        return Ok((trimmed.to_string(), Vec::new()));
+    }
+
     let mut parts: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
 
-    for ch in input.trim().chars() {
+    for ch in trimmed.chars() {
         if escaped {
             current.push(ch);
             escaped = false;

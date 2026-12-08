@@ -764,9 +764,14 @@ pub async fn install_tool(app: AppHandle, tool_id: String) -> Result<ManagerOver
 
     match result {
         Ok((exe_path, version, size_bytes)) => {
-            // Persist managed executable into tools.json and manifest.json
+            // Persist managed executable into tools.json (quoted if path contains spaces) and manifest.json
+            let stored_exe = if exe_path.contains(' ') {
+                format!("\"{exe_path}\"")
+            } else {
+                exe_path.clone()
+            };
             if let Some(t) = tools.iter_mut().find(|t| t.id == tool_id) {
-                t.executable = exe_path.clone();
+                t.executable = stored_exe;
             }
             save_tools(&app, &tools)?;
 
