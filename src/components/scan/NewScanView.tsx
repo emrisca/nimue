@@ -7,7 +7,9 @@ import {
   Clock,
   FileUp,
   FolderOpen,
+  KeyRound,
   Loader2,
+  Package,
   Play,
   SlidersHorizontal,
   Square,
@@ -16,7 +18,13 @@ import {
 } from "lucide-react";
 import { useNimueStore } from "../../store/useNimueStore";
 import { formatDuration, parseExtraArgs } from "../../lib/format";
-import { pickTargetFiles, subscribeFileDrop } from "../../lib/tauri";
+import {
+  checkGhuntAuth,
+  pickDirectory,
+  pickTargetFiles,
+  subscribeFileDrop,
+} from "../../lib/tauri";
+import type { GhuntAuthStatus } from "../../types/tool";
 import { ResultPanel } from "./ResultPanel";
 import { TerminalDrawer } from "./TerminalDrawer";
 
@@ -30,6 +38,8 @@ export function NewScanView() {
     tools,
     selectedToolId,
     setSelectedToolId,
+    setActiveView,
+    managerOverview,
     prefillTarget,
     consumePrefillTarget,
     scanStatus,
@@ -49,23 +59,48 @@ export function NewScanView() {
     clearActiveScan,
   } = useNimueStore();
 
+  const installedTools = useMemo(() => {
+    if (!managerOverview) return tools;
+    const installedIds = new Set(
+      managerOverview.states.filter((s) => s.installed).map((s) => s.tool_id)
+    );
+    const list = tools.filter((t) => installedIds.has(t.id));
+    return list;
+  }, [tools, managerOverview]);
+
   const selectedTool = useMemo(
-    () => tools.find((t) => t.id === selectedToolId) ?? tools[0],
-    [tools, selectedToolId]
+    () =>
+      installedTools.find((t) => t.id === selectedToolId) ??
+      installedTools[0] ??
+      tools[0],
+    [installedTools, tools, selectedToolId]
   );
 
   const isFileTool = selectedTool?.input_type === "file";
+  const isMultilineTool = Boolean(selectedTool?.multiline_input);
 
   const [target, setTarget] = useState("");
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [ghuntAuth, setGhuntAuth] = useState<GhuntAuthStatus | null>(null);
   const [flagValues, setFlagValues] = useState<
     Record<string, boolean | number | string>
   >({});
   const [extraFlags, setExtraFlags] = useState("");
   const [elapsedMs, setElapsedMs] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Check GHunt session auth whenever GHunt is selected
+  useEffect(() => {
+    if (selectedTool?.id !== "ghunt") {
+      setGhuntAuth(null);
+      return;
+    }
+    void checkGhuntAuth()
+      .then(setGhuntAuth)
+      .catch(() => setGhuntAuth(null));
+  }, [selectedTool?.id]);
 
   // Consume prefilled target (e.g. from Maigret Recursive Discoveries banner)
   useEffect(() => {
@@ -228,18 +263,41 @@ export function NewScanView() {
     await startScan(selectedTool.id, effectiveTarget, builtArgs);
   };
 
+  const inlineModeFlag = useMemo(() => {
+    if (!selectedTool) return null;
+    if (
+      selectedTool.id === "ghosttrack" ||
+      selectedTool.id === "trufflehog" ||
+      selectedTool.id === "yt-dlp" ||
+      selectedTool.id === "gallery-dl"
+    ) {
+      return selectedTool.supported_flags.find(
+        (f) => f.id === "mode" && f.kind === "select"
+      ) ?? null;
+    }
+    return null;
+  }, [selectedTool]);
+
+  const inlineModeValue = inlineModeFlag
+    ? String(flagValues.mode || inlineModeFlag.default_value || "")
+    : null;
+
   const ghosttrackMode =
-    selectedTool?.id === "ghosttrack"
-      ? String(flagValues.mode || "ip")
-      : null;
+    selectedTool?.id === "ghosttrack" ? inlineModeValue : null;
 
   const dynamicPlaceholder = useMemo(() => {
     if (ghosttrackMode === "ip") return "Enter IP address (e.g. 8.8.8.8)";
     if (ghosttrackMode === "phone")
       return "Enter phone number (e.g. +14155552671)";
     if (ghosttrackMode === "username") return "Enter username (e.g. octocat)";
+    if (selectedTool?.id === "trufflehog") {
+      if (inlineModeValue === "github-org")
+        return "Enter GitHub organization name (e.g. my-org)";
+      if (inlineModeValue === "filesystem")
+        return "Enter local directory path (e.g. /path/to/repo)";
+    }
     return selectedTool?.target_placeholder ?? "Enter target identifier...";
-  }, [ghosttrackMode, selectedTool]);
+  }, [ghosttrackMode, selectedTool, inlineModeValue]);
 
   const currentResultView =
     activeScanId || results.length > 0
@@ -295,52 +353,125 @@ export function NewScanView() {
 
       {/* Main Workspace */}
       <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-3 overflow-hidden">
+        {/* Zero-tools onboarding banner */}
+        {managerOverview && installedTools.length === 0 && (
+          <div className="px-4 py-3 rounded-md bg-brand/10 border border-brand/40 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <Package className="w-4 h-4 text-brand shrink-0" />
+              <span className="text-[13px] text-white">
+                No OSINT tools are installed yet. Install standalone binaries or
+                isolated Python tools in one click.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView("manager")}
+              className="h-7 px-3 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white shrink-0"
+            >
+              Open Tool Manager
+            </button>
+          </div>
+        )}
+
+        {/* GHunt Authentication Status Banner */}
+        {selectedTool?.id === "ghunt" && ghuntAuth && (
+          <div
+            className={`px-3 py-2 rounded-md border flex items-center justify-between gap-3 text-[12px] shrink-0 ${
+              ghuntAuth.authenticated
+                ? "bg-brand/10 border-brand/30 text-white"
+                : "bg-urgent/10 border-urgent/40 text-urgent"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <KeyRound className="w-4 h-4 shrink-0" />
+              {ghuntAuth.authenticated ? (
+                <span>
+                  GHunt session authenticated (
+                  <code className="font-mono text-white/80">creds.m</code>{" "}
+                  found)
+                </span>
+              ) : (
+                <span className="truncate">
+                  GHunt requires a one-time login session. Run{" "}
+                  <code className="font-mono text-white">ghunt login</code> in
+                  your terminal to authenticate.
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void checkGhuntAuth()
+                  .then(setGhuntAuth)
+                  .catch(() => {})
+              }
+              className="h-6 px-2 rounded-sm border border-current/30 text-[11px] shrink-0 hover:bg-white/[0.06]"
+            >
+              Re-check Auth
+            </button>
+          </div>
+        )}
+
         {/* Target & Action Bar */}
         <form onSubmit={handleSubmit} className="space-y-2 shrink-0">
-          <div className="flex items-center gap-2">
-            {/* Tool Selector */}
-            <select
-              value={selectedTool?.id ?? ""}
-              disabled={isRunning}
-              onChange={(e) => setSelectedToolId(e.target.value)}
-              aria-label="Select OSINT tool"
-              className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150 shrink-0"
-            >
-              {tools.map((t) => (
-                <option
-                  key={t.id}
-                  value={t.id}
-                  className="bg-sidebar text-white"
-                >
-                  {t.name}
-                </option>
-              ))}
-            </select>
-
-            {/* Inline Mode Selector for GhostTrack (IP / Phone / Username) */}
-            {ghosttrackMode && (
+          <div className="flex items-start gap-2">
+            {/* Tool Selector (installed tools only + quick link to Tool Manager) */}
+            <div className="flex items-center gap-1 shrink-0">
               <select
-                value={ghosttrackMode}
+                value={selectedTool?.id ?? ""}
+                disabled={isRunning || installedTools.length === 0}
+                onChange={(e) => {
+                  if (e.target.value === "__install_more__") {
+                    setActiveView("manager");
+                    return;
+                  }
+                  setSelectedToolId(e.target.value);
+                }}
+                aria-label="Select OSINT tool"
+                className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150"
+              >
+                {installedTools.map((t) => (
+                  <option
+                    key={t.id}
+                    value={t.id}
+                    className="bg-sidebar text-white"
+                  >
+                    {t.name}
+                  </option>
+                ))}
+                <option
+                  value="__install_more__"
+                  className="bg-sidebar text-brand"
+                >
+                  + Install more tools...
+                </option>
+              </select>
+            </div>
+
+            {/* Inline Mode Selector (GhostTrack, TruffleHog, yt-dlp, gallery-dl) */}
+            {inlineModeFlag && inlineModeValue && (
+              <select
+                value={inlineModeValue}
                 disabled={isRunning}
                 onChange={(e) =>
                   setFlagValues((prev) => ({ ...prev, mode: e.target.value }))
                 }
-                aria-label="GhostTrack lookup mode"
+                aria-label={inlineModeFlag.label}
                 className="h-9 px-2.5 rounded-md bg-surface border border-border text-[13px] font-medium text-white outline-none focus:border-brand disabled:opacity-50 transition-colors duration-150 shrink-0"
               >
-                <option value="ip" className="bg-sidebar text-white">
-                  IP Address
-                </option>
-                <option value="phone" className="bg-sidebar text-white">
-                  Phone Number
-                </option>
-                <option value="username" className="bg-sidebar text-white">
-                  Username
-                </option>
+                {(inlineModeFlag.options ?? []).map((opt) => (
+                  <option
+                    key={opt}
+                    value={opt}
+                    className="bg-sidebar text-white"
+                  >
+                    {opt}
+                  </option>
+                ))}
               </select>
             )}
 
-            {/* Generalized Input: Text vs File Dropzone */}
+            {/* Generalized Input: File Dropzone vs Multiline Textarea vs Single-line Text */}
             {isFileTool ? (
               <div
                 onClick={() => !isRunning && void handleBrowseFiles()}
@@ -394,6 +525,15 @@ export function NewScanView() {
                   <span>Browse</span>
                 </button>
               </div>
+            ) : isMultilineTool ? (
+              <textarea
+                rows={target.includes("\n") ? 3 : 1}
+                value={target}
+                disabled={isRunning}
+                onChange={(e) => setTarget(e.target.value)}
+                placeholder={dynamicPlaceholder}
+                className="flex-1 min-h-9 px-3 py-1.5 rounded-md bg-sidebar border border-border text-[13px] text-white placeholder:text-muted outline-none focus:border-brand disabled:opacity-60 font-mono resize-y transition-colors duration-150"
+              />
             ) : (
               <input
                 ref={inputRef}
@@ -516,26 +656,48 @@ export function NewScanView() {
                             {flag.flag}
                           </span>
                         </label>
-                        <input
-                          type={flag.kind === "number" ? "number" : "text"}
-                          min={flag.min ?? undefined}
-                          max={flag.max ?? undefined}
-                          disabled={isRunning}
-                          value={String(flagValues[flag.id] ?? "")}
-                          placeholder={flag.placeholder ?? ""}
-                          onChange={(e) =>
-                            setFlagValues((prev) => ({
-                              ...prev,
-                              [flag.id]:
-                                flag.kind === "number"
-                                  ? e.target.value === ""
-                                    ? ""
-                                    : Number(e.target.value)
-                                  : e.target.value,
-                            }))
-                          }
-                          className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type={flag.kind === "number" ? "number" : "text"}
+                            min={flag.min ?? undefined}
+                            max={flag.max ?? undefined}
+                            disabled={isRunning}
+                            value={String(flagValues[flag.id] ?? "")}
+                            placeholder={flag.placeholder ?? ""}
+                            onChange={(e) =>
+                              setFlagValues((prev) => ({
+                                ...prev,
+                                [flag.id]:
+                                  flag.kind === "number"
+                                    ? e.target.value === ""
+                                      ? ""
+                                      : Number(e.target.value)
+                                    : e.target.value,
+                              }))
+                            }
+                            className="flex-1 h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
+                          />
+                          {flag.id === "download_dir" && (
+                            <button
+                              type="button"
+                              disabled={isRunning}
+                              onClick={async () => {
+                                const dir = await pickDirectory(
+                                  "Select Archive Destination Folder"
+                                );
+                                if (dir) {
+                                  setFlagValues((prev) => ({
+                                    ...prev,
+                                    [flag.id]: dir,
+                                  }));
+                                }
+                              }}
+                              className="h-8 px-2 rounded-md border border-border text-[11px] text-muted hover:text-white hover:bg-white/[0.04] shrink-0"
+                            >
+                              Browse
+                            </button>
+                          )}
+                        </div>
                         {(flag.id === "top_sites" || flag.id === "top") && (
                           <div className="flex items-center gap-1 pt-0.5">
                             {(flag.id === "top_sites"

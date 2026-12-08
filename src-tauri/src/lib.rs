@@ -1,3 +1,4 @@
+mod manager;
 mod models;
 mod parser;
 mod registry;
@@ -5,6 +6,10 @@ mod runner;
 mod storage;
 mod updater;
 
+use manager::{
+    check_ghunt_auth, install_tool, list_tool_manager_status, uninstall_tool,
+    wipe_all_managed_tools,
+};
 use models::{ScanRecord, ScanSummary, ToolDefinition, UpdaterSettings};
 use runner::{cancel_scan, run_tool_scan, test_tool_connection, RunnerState};
 use tauri::{AppHandle, Manager, RunEvent};
@@ -109,6 +114,11 @@ pub fn run() {
             run_tool_update,
             get_updater_settings,
             save_updater_settings,
+            list_tool_manager_status,
+            install_tool,
+            uninstall_tool,
+            wipe_all_managed_tools,
+            check_ghunt_auth,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nimue");

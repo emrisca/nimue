@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock,
+  Package,
   Radar,
   Search,
   Settings,
@@ -59,12 +60,21 @@ export function CommandPalette() {
         action: () => setActiveView("history"),
       },
       {
+        id: "nav-manager",
+        label: "Tool Manager",
+        subtitle: "Install, update, or uninstall managed OSINT tools",
+        section: "Navigation",
+        icon: Package,
+        shortcut: "⌘3",
+        action: () => setActiveView("manager"),
+      },
+      {
         id: "nav-settings",
         label: "Tools & Settings",
-        subtitle: "Configure executable paths and test connections",
+        subtitle: "Configure executable paths and GitHub updater",
         section: "Navigation",
         icon: Settings,
-        shortcut: "⌘3",
+        shortcut: "⌘4",
         action: () => setActiveView("settings"),
       },
       {

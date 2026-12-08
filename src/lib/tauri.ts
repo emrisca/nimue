@@ -4,6 +4,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
+  GhuntAuthStatus,
+  ManagerOutputEvent,
+  ManagerOverview,
+  ManagerStatusEvent,
   ToolDefinition,
   ToolTestResult,
   ToolUpdateStatus,
@@ -154,6 +158,47 @@ export async function pickTargetFiles(): Promise<string[]> {
   });
   if (!selected) return [];
   return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function pickDirectory(title = "Select Destination Folder"): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await openDialog({
+    multiple: false,
+    directory: true,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function listToolManagerStatus(): Promise<ManagerOverview> {
+  return invoke<ManagerOverview>("list_tool_manager_status");
+}
+
+export async function installTool(toolId: string): Promise<ManagerOverview> {
+  return invoke<ManagerOverview>("install_tool", { toolId });
+}
+
+export async function uninstallTool(toolId: string): Promise<ManagerOverview> {
+  return invoke<ManagerOverview>("uninstall_tool", { toolId });
+}
+
+export async function wipeAllManagedTools(): Promise<ManagerOverview> {
+  return invoke<ManagerOverview>("wipe_all_managed_tools");
+}
+
+export async function checkGhuntAuth(): Promise<GhuntAuthStatus> {
+  return invoke<GhuntAuthStatus>("check_ghunt_auth");
+}
+
+export async function subscribeManagerEvents(handlers: {
+  onOutput: (event: ManagerOutputEvent) => void;
+  onStatus: (event: ManagerStatusEvent) => void;
+}): Promise<UnlistenFn[]> {
+  if (!isTauriRuntime()) return [];
+  return Promise.all([
+    listen<ManagerOutputEvent>("manager:output", (e) => handlers.onOutput(e.payload)),
+    listen<ManagerStatusEvent>("manager:status", (e) => handlers.onStatus(e.payload)),
+  ]);
 }
 
 export async function subscribeFileDrop(handlers: {

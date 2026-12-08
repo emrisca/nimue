@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  ManagerOverview,
   ResultView,
   ToolDefinition,
   ToolUpdateStatus,
@@ -8,7 +9,7 @@ import type {
 import type { LogEntry, ScanRecord, ScanResult, ScanStatus, ScanSummary } from "../types/scan";
 import * as tauri from "../lib/tauri";
 
-export type NavView = "scan" | "history" | "settings";
+export type NavView = "scan" | "history" | "manager" | "settings";
 
 const FALLBACK_SHERLOCK: ToolDefinition = {
   id: "sherlock",
@@ -106,6 +107,12 @@ interface NimueState {
   updaterLogs: LogEntry[];
   updaterLogsOpen: boolean;
 
+  // Tool Manager state
+  managerOverview: ManagerOverview | null;
+  installingToolIds: Record<string, boolean>;
+  managerLogs: LogEntry[];
+  managerLogsOpen: boolean;
+
   // Actions
   setActiveView: (view: NavView) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -135,6 +142,15 @@ interface NimueState {
   clearUpdaterLogs: () => void;
   appendUpdaterLog: (entry: LogEntry) => void;
   handleUpdaterComplete: (toolId: string, status: ToolUpdateStatus) => void;
+
+  // Tool Manager actions
+  refreshManager: () => Promise<void>;
+  installManagedTool: (toolId: string) => Promise<void>;
+  uninstallManagedTool: (toolId: string) => Promise<void>;
+  wipeManagedTools: () => Promise<void>;
+  setManagerLogsOpen: (open: boolean) => void;
+  clearManagerLogs: () => void;
+  appendManagerLog: (entry: LogEntry) => void;
 
   startScan: (toolId: string, target: string, args: string[]) => Promise<void>;
   stopScan: () => Promise<void>;
@@ -184,6 +200,11 @@ export const useNimueStore = create<NimueState>((set, get) => ({
   updaterLogs: [],
   updaterLogsOpen: false,
 
+  managerOverview: null,
+  installingToolIds: {},
+  managerLogs: [],
+  managerLogsOpen: false,
+
   setActiveView: (view) => set({ activeView: view }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setTerminalOpen: (open) => set({ terminalOpen: open }),
@@ -203,25 +224,31 @@ export const useNimueStore = create<NimueState>((set, get) => ({
       return;
     }
     try {
-      const [tools, history, dataPath, cachedStatuses, updaterSettings] =
+      const [tools, history, dataPath, cachedStatuses, updaterSettings, managerOverview] =
         await Promise.all([
           tauri.listTools(),
           tauri.listScanHistory(),
           tauri.getAppDataPath(),
           tauri.getCachedUpdateStatuses(),
           tauri.getUpdaterSettings(),
+          tauri.listToolManagerStatus(),
         ]);
       const statusMap: Record<string, ToolUpdateStatus> = {};
       for (const st of cachedStatuses) {
         statusMap[st.tool_id] = st;
       }
+      const firstInstalled =
+        managerOverview.states.find((s) => s.installed)?.tool_id ??
+        tools[0]?.id ??
+        "sherlock";
       set({
         tools: tools.length > 0 ? tools : [FALLBACK_SHERLOCK],
-        selectedToolId: tools[0]?.id ?? "sherlock",
+        selectedToolId: firstInstalled,
         history,
         appDataPath: dataPath,
         updateStatuses: statusMap,
         updaterSettings,
+        managerOverview,
       });
 
       // Optional throttled startup update check (at most once per 24h)
@@ -403,6 +430,67 @@ export const useNimueStore = create<NimueState>((set, get) => ({
       updateStatuses: { ...s.updateStatuses, [toolId]: status },
       updatingToolIds: { ...s.updatingToolIds, [toolId]: false },
     })),
+
+  refreshManager: async () => {
+    if (!tauri.isTauriRuntime()) return;
+    try {
+      const [managerOverview, tools] = await Promise.all([
+        tauri.listToolManagerStatus(),
+        tauri.listTools(),
+      ]);
+      set({ managerOverview, tools });
+    } catch (err) {
+      console.error("Failed to refresh tool manager:", err);
+    }
+  },
+
+  installManagedTool: async (toolId) => {
+    if (!tauri.isTauriRuntime()) return;
+    set((s) => ({
+      installingToolIds: { ...s.installingToolIds, [toolId]: true },
+      managerLogsOpen: true,
+    }));
+    try {
+      const overview = await tauri.installTool(toolId);
+      const tools = await tauri.listTools();
+      set((s) => ({
+        managerOverview: overview,
+        tools,
+        installingToolIds: { ...s.installingToolIds, [toolId]: false },
+      }));
+    } catch (err) {
+      set((s) => ({
+        installingToolIds: { ...s.installingToolIds, [toolId]: false },
+        managerLogs: [
+          ...s.managerLogs,
+          {
+            timestamp: new Date().toISOString(),
+            stream: "stderr",
+            line: `[${toolId}] ${String(err)}`,
+          },
+        ],
+      }));
+    }
+  },
+
+  uninstallManagedTool: async (toolId) => {
+    if (!tauri.isTauriRuntime()) return;
+    const overview = await tauri.uninstallTool(toolId);
+    const tools = await tauri.listTools();
+    set({ managerOverview: overview, tools });
+  },
+
+  wipeManagedTools: async () => {
+    if (!tauri.isTauriRuntime()) return;
+    const overview = await tauri.wipeAllManagedTools();
+    const tools = await tauri.listTools();
+    set({ managerOverview: overview, tools });
+  },
+
+  setManagerLogsOpen: (open) => set({ managerLogsOpen: open }),
+  clearManagerLogs: () => set({ managerLogs: [] }),
+  appendManagerLog: (entry) =>
+    set((s) => ({ managerLogs: [...s.managerLogs, entry] })),
 
   startScan: async (toolId, target, args) => {
     const tool = get().tools.find((t) => t.id === toolId);

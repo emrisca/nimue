@@ -3,8 +3,9 @@ use crate::models::{
     ScanResult, ScanResultEvent, ScanStatus, ScanStatusEvent, ToolTestResult,
 };
 use crate::parser::{
-    parse_exiftool_json, parse_ghosttrack_json, parse_harvester_json, parse_maigret_json,
-    parse_output_line, parse_social_analyzer_json, parse_user_scanner_json,
+    parse_exiftool_json, parse_ghunt_json, parse_ghosttrack_json, parse_harvester_json,
+    parse_maigret_json, parse_output_line, parse_social_analyzer_json, parse_user_scanner_json,
+    parse_ytdlp_json,
 };
 use crate::registry::split_command_string;
 use crate::storage::{load_tools, save_scan, temp_scans_root};
@@ -16,7 +17,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
@@ -96,37 +97,107 @@ pub async fn run_tool_scan(
     let (program, mut full_args) = split_command_string(&tool.executable)?;
     full_args.extend(tool.default_args.clone());
 
-    // If Maigret is invoked with `-a` / `--all-sites`, omit `--top-sites <N>`
-    let effective_args: Vec<String> = if tool.id == "maigret"
-        && args.iter().any(|a| a == "-a" || a == "--all-sites")
-    {
-        let mut filtered = Vec::with_capacity(args.len());
-        let mut skip_next = false;
-        for a in &args {
-            if skip_next {
-                skip_next = false;
-                continue;
-            }
-            if a == "--top-sites" {
-                skip_next = true;
-                continue;
-            }
-            filtered.push(a.clone());
-        }
-        filtered
-    } else {
-        args.clone()
-    };
-    full_args.extend(effective_args);
+    // Extract internal mode flags and sanitize tool-specific flag interactions
+    let mut trufflehog_mode: Option<String> = None;
+    let mut ytdlp_mode: Option<String> = None;
+    let mut gallery_mode: Option<String> = None;
 
-    // Optional output directory flag (e.g. Maigret `--folderoutput <scan_tmp_dir>`)
-    if let Some(ref dir_flag) = tool.output_dir_flag {
-        full_args.push(dir_flag.clone());
-        full_args.push(scan_tmp_dir.to_string_lossy().to_string());
+    let mut cleaned_args: Vec<String> = Vec::with_capacity(args.len());
+    {
+        let mut i = 0;
+        let skip_top_ports = tool.id == "naabu" && args.iter().any(|a| a == "-p");
+        let skip_top_sites =
+            tool.id == "maigret" && args.iter().any(|a| a == "-a" || a == "--all-sites");
+
+        while i < args.len() {
+            let a = &args[i];
+            if a == "--th-mode" && i + 1 < args.len() {
+                trufflehog_mode = Some(args[i + 1].clone());
+                i += 2;
+                continue;
+            }
+            if a == "--yt-mode" && i + 1 < args.len() {
+                ytdlp_mode = Some(args[i + 1].clone());
+                i += 2;
+                continue;
+            }
+            if a == "--gdl-mode" && i + 1 < args.len() {
+                gallery_mode = Some(args[i + 1].clone());
+                i += 2;
+                continue;
+            }
+            if skip_top_ports && a == "-top-ports" && i + 1 < args.len() {
+                i += 2;
+                continue;
+            }
+            if skip_top_sites && a == "--top-sites" && i + 1 < args.len() {
+                i += 2;
+                continue;
+            }
+            cleaned_args.push(a.clone());
+            i += 1;
+        }
     }
 
-    // Optional output file flag (e.g. theHarvester `-f <path>`, user-scanner `-o <path>`)
-    let output_file_path: Option<PathBuf> =
+    // Tool-specific argument assembly for TruffleHog, yt-dlp, gallery-dl, httpx
+    let mut stdin_payload: Option<String> = None;
+    let mut output_file_path: Option<PathBuf> = None;
+
+    if tool.id == "trufflehog" {
+        let mode = trufflehog_mode.as_deref().unwrap_or("github-repo");
+        match mode {
+            "github-org" => {
+                full_args.push("github".to_string());
+                full_args.push(format!("--org={trimmed_target}"));
+            }
+            "filesystem" => {
+                full_args.push("filesystem".to_string());
+                full_args.push(trimmed_target.clone());
+            }
+            _ => {
+                full_args.push("github".to_string());
+                full_args.push(format!("--repo={trimmed_target}"));
+            }
+        }
+        full_args.extend(cleaned_args);
+    } else if tool.id == "yt-dlp" {
+        let mode = ytdlp_mode.as_deref().unwrap_or("metadata");
+        if mode == "metadata" {
+            full_args.push("--dump-json".to_string());
+            full_args.push("--no-download".to_string());
+        }
+        full_args.extend(cleaned_args);
+        full_args.push(trimmed_target.clone());
+    } else if tool.id == "gallery-dl" {
+        let mode = gallery_mode.as_deref().unwrap_or("inspect");
+        if mode == "inspect" {
+            full_args.push("-g".to_string());
+        }
+        full_args.extend(cleaned_args);
+        full_args.push(trimmed_target.clone());
+    } else if tool.id == "httpx" {
+        full_args.extend(cleaned_args);
+        let lines: Vec<&str> = trimmed_target
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.len() > 1 {
+            stdin_payload = Some(format!("{}\n", lines.join("\n")));
+        } else {
+            full_args.push("-u".to_string());
+            full_args.push(trimmed_target.clone());
+        }
+    } else {
+        full_args.extend(cleaned_args);
+
+        // Optional output directory flag (e.g. Maigret `--folderoutput <scan_tmp_dir>`)
+        if let Some(ref dir_flag) = tool.output_dir_flag {
+            full_args.push(dir_flag.clone());
+            full_args.push(scan_tmp_dir.to_string_lossy().to_string());
+        }
+
+        // Optional output file flag (e.g. theHarvester `-f`, user-scanner `-o`, ghunt `--json`)
         if let Some(ref out_flag) = tool.output_file_flag {
             let filename = tool
                 .output_file_name
@@ -135,32 +206,30 @@ pub async fn run_tool_scan(
             let path = scan_tmp_dir.join(filename);
             full_args.push(out_flag.clone());
             full_args.push(path.to_string_lossy().to_string());
-            Some(path)
-        } else {
-            None
-        };
-
-    // Append target argument(s): either with target_flag or positional.
-    // For file tools, multiple file paths may be newline-separated.
-    if tool.input_type == InputType::File {
-        let paths: Vec<String> = trimmed_target
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
-        if let Some(ref flag) = tool.target_flag {
-            for p in paths {
-                full_args.push(flag.clone());
-                full_args.push(p);
-            }
-        } else {
-            full_args.extend(paths);
+            output_file_path = Some(path);
         }
-    } else if let Some(ref flag) = tool.target_flag {
-        full_args.push(flag.clone());
-        full_args.push(trimmed_target.clone());
-    } else {
-        full_args.push(trimmed_target.clone());
+
+        // Append target argument(s): either with target_flag or positional.
+        if tool.input_type == InputType::File {
+            let paths: Vec<String> = trimmed_target
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            if let Some(ref flag) = tool.target_flag {
+                for p in paths {
+                    full_args.push(flag.clone());
+                    full_args.push(p);
+                }
+            } else {
+                full_args.extend(paths);
+            }
+        } else if let Some(ref flag) = tool.target_flag {
+            full_args.push(flag.clone());
+            full_args.push(trimmed_target.clone());
+        } else {
+            full_args.push(trimmed_target.clone());
+        }
     }
 
     let mut cmd = Command::new(&program);
@@ -168,6 +237,11 @@ pub async fn run_tool_scan(
         .current_dir(&scan_tmp_dir)
         .env("PATH", build_enriched_path())
         .env("PYTHONUNBUFFERED", "1")
+        .stdin(if stdin_payload.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -175,10 +249,20 @@ pub async fn run_tool_scan(
     let mut child = cmd.spawn().map_err(|e| {
         let _ = fs::remove_dir_all(&scan_tmp_dir);
         format!(
-            "Failed to launch '{}' ({}): {}. Check the tool path in Settings.",
+            "Failed to launch '{}' ({}): {}. Install it in Tool Manager or check Settings.",
             tool.name, program, e
         )
     })?;
+
+    // Pipe multiline targets into stdin if needed (e.g. httpx)
+    if let Some(payload) = stdin_payload {
+        if let Some(mut child_stdin) = child.stdin.take() {
+            tokio::spawn(async move {
+                let _ = child_stdin.write_all(payload.as_bytes()).await;
+                let _ = child_stdin.shutdown().await;
+            });
+        }
+    }
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -361,6 +445,15 @@ pub async fn run_tool_scan(
                 ParserType::SocialAnalyzerJson => {
                     let raw = stdout_buf.lock().await.clone();
                     parse_social_analyzer_json(&raw)
+                }
+                ParserType::YtdlpJson => {
+                    let raw = stdout_buf.lock().await.clone();
+                    parse_ytdlp_json(&raw)
+                }
+                ParserType::GhuntJson => {
+                    read_report_json(&output_file_path)
+                        .map(|raw| parse_ghunt_json(&raw))
+                        .unwrap_or_default()
                 }
                 _ => Vec::new(),
             };

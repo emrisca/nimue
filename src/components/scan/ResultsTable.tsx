@@ -30,8 +30,29 @@ function isFoundStatus(status: string): boolean {
     s === "registered" ||
     s === "taken" ||
     s === "claimed" ||
-    s === "exists"
+    s === "exists" ||
+    s === "verified" ||
+    s === "unverified" ||
+    s.startsWith("open") ||
+    /^[1-5]\d\d$/.test(s)
   );
+}
+
+function statusBadgeStyle(status: string): string {
+  const s = status.trim().toLowerCase();
+  if (s === "verified" || s.startsWith("2")) {
+    return "bg-found/15 text-found";
+  }
+  if (s.startsWith("3") || s === "found" || s === "registered" || s === "claimed" || s.startsWith("open")) {
+    return "bg-brand/15 text-brand";
+  }
+  if (s.startsWith("4") || s === "maybe" || s === "unverified") {
+    return "bg-urgent/15 text-urgent";
+  }
+  if (s.startsWith("5")) {
+    return "bg-high/15 text-high";
+  }
+  return "bg-canceled/30 text-muted";
 }
 
 function parseProfileMetadata(
@@ -244,6 +265,20 @@ export function ResultsTable({
           </div>
 
           <div className="flex items-center gap-3">
+            {toolName.toLowerCase() === "subfinder" && filtered.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  prefillScan(
+                    "httpx",
+                    filtered.map((r) => r.site).join("\n")
+                  )
+                }
+                className="h-7 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white flex items-center gap-1.5 transition-colors duration-150"
+              >
+                <span>Probe Live Hosts with httpx →</span>
+              </button>
+            )}
             {hasNonFound && (
               <label className="flex items-center gap-1.5 text-[12px] text-muted hover:text-white cursor-pointer select-none">
                 <input
@@ -458,11 +493,9 @@ export function ResultsTable({
                     {/* Status */}
                     <div>
                       <span
-                        className={`inline-flex items-center px-1.5 py-0.5 rounded-sm text-[11px] font-medium ${
-                          found
-                            ? "bg-brand/15 text-brand"
-                            : "bg-canceled/30 text-muted"
-                        }`}
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-sm text-[11px] font-medium ${statusBadgeStyle(
+                          row.status
+                        )}`}
                       >
                         {row.status}
                       </span>

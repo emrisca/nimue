@@ -38,13 +38,20 @@ pub fn parse_output_line(
         ParserType::RegexLine => parse_regex_line(custom_pattern, trimmed),
         ParserType::JsonLines => parse_json_line(trimmed),
         ParserType::CsvLine => parse_csv_line(trimmed),
+        ParserType::SubfinderJsonl => parse_subfinder_line(trimmed),
+        ParserType::HttpxJsonl => parse_httpx_line(trimmed),
+        ParserType::NaabuJsonl => parse_naabu_line(trimmed),
+        ParserType::TruffleHogJsonl => parse_trufflehog_line(trimmed),
+        ParserType::GalleryDlLine => parse_gallery_dl_line(trimmed),
         // Batch / structured JSON parsers run once the tool completes
         ParserType::ExiftoolJson
         | ParserType::HarvesterJson
         | ParserType::UserScannerJson
         | ParserType::MaigretJson
         | ParserType::GhosttrackJson
-        | ParserType::SocialAnalyzerJson => None,
+        | ParserType::SocialAnalyzerJson
+        | ParserType::YtdlpJson
+        | ParserType::GhuntJson => None,
     }
 }
 
@@ -674,6 +681,461 @@ fn derive_site_from_url(url: &str) -> String {
     host.to_string()
 }
 
+/// Parses `subfinder -json -silent` JSONL lines (`{"host":"api.example.com","source":"crtsh"}`).
+fn parse_subfinder_line(line: &str) -> Option<ScanResult> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(line).ok()?;
+    let obj = val.as_object()?;
+    let host = obj.get("host")?.as_str()?.trim().to_string();
+    if host.is_empty() {
+        return None;
+    }
+    let source = obj
+        .get("source")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Some(ScanResult {
+        id: Uuid::new_v4().to_string(),
+        site: host.clone(),
+        url: format!("https://{host}"),
+        status: "Found".to_string(),
+        category: source,
+        tags: Vec::new(),
+        confidence: None,
+        metadata: None,
+    })
+}
+
+/// Parses `httpx -json -silent -title -status-code -tech-detect -ip` JSONL lines.
+fn parse_httpx_line(line: &str) -> Option<ScanResult> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(line).ok()?;
+    let obj = val.as_object()?;
+    let url = obj.get("url")?.as_str()?.trim().to_string();
+    if url.is_empty() {
+        return None;
+    }
+    let status_code = obj
+        .get("status_code")
+        .and_then(|v| v.as_i64())
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "Live".to_string());
+    let title = obj
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let host_ip = obj
+        .get("host")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let tech: Vec<String> = obj
+        .get("tech")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut ids_map = serde_json::Map::new();
+    if let Some(ref t) = title {
+        ids_map.insert("title".to_string(), serde_json::Value::String(t.clone()));
+    }
+    if let Some(ref ip) = host_ip {
+        ids_map.insert("ip".to_string(), serde_json::Value::String(ip.clone()));
+    }
+    if !tech.is_empty() {
+        ids_map.insert(
+            "tech".to_string(),
+            serde_json::Value::String(tech.join(", ")),
+        );
+    }
+    if let Some(ws) = obj.get("webserver").and_then(|v| v.as_str()) {
+        ids_map.insert(
+            "webserver".to_string(),
+            serde_json::Value::String(ws.to_string()),
+        );
+    }
+
+    let site_label = title
+        .clone()
+        .unwrap_or_else(|| derive_site_from_url(&url));
+
+    Some(ScanResult {
+        id: Uuid::new_v4().to_string(),
+        site: site_label,
+        url,
+        status: status_code,
+        category: host_ip,
+        tags: tech,
+        confidence: None,
+        metadata: if !ids_map.is_empty() {
+            Some(serde_json::json!({ "ids": ids_map }).to_string())
+        } else {
+            None
+        },
+    })
+}
+
+/// Parses `naabu -json -silent` JSONL lines (`{"host":"...","ip":"...","port":443,"protocol":"tcp"}`).
+fn parse_naabu_line(line: &str) -> Option<ScanResult> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(line).ok()?;
+    let obj = val.as_object()?;
+    let port = obj.get("port")?.as_u64()?;
+    let host = obj
+        .get("host")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let ip = obj
+        .get("ip")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let protocol = obj
+        .get("protocol")
+        .and_then(|v| v.as_str())
+        .unwrap_or("tcp")
+        .trim()
+        .to_uppercase();
+
+    let display_host = if !host.is_empty() { host.clone() } else { ip.clone() };
+    let mut ids_map = serde_json::Map::new();
+    if !host.is_empty() {
+        ids_map.insert("host".to_string(), serde_json::Value::String(host));
+    }
+    if !ip.is_empty() {
+        ids_map.insert("ip".to_string(), serde_json::Value::String(ip.clone()));
+    }
+    ids_map.insert("port".to_string(), serde_json::Value::String(port.to_string()));
+    ids_map.insert("protocol".to_string(), serde_json::Value::String(protocol.clone()));
+
+    Some(ScanResult {
+        id: Uuid::new_v4().to_string(),
+        site: format!("{display_host}:{port}"),
+        url: if !ip.is_empty() {
+            format!("{ip}:{port}")
+        } else {
+            format!("{display_host}:{port}")
+        },
+        status: format!("Open ({protocol})"),
+        category: Some(format!("Port {port}")),
+        tags: vec![protocol.to_lowercase()],
+        confidence: None,
+        metadata: Some(serde_json::json!({ "ids": ids_map }).to_string()),
+    })
+}
+
+fn mask_secret(raw: &str) -> String {
+    let chars: Vec<char> = raw.trim().chars().collect();
+    if chars.len() <= 8 {
+        return "••••••••".to_string();
+    }
+    let prefix: String = chars[..4].iter().collect();
+    let suffix: String = chars[chars.len() - 4..].iter().collect();
+    format!("{prefix}••••••••{suffix}")
+}
+
+/// Parses `trufflehog --json` JSONL findings, masking raw secrets in the main table
+/// while preserving details in the expandable metadata drawer.
+fn parse_trufflehog_line(line: &str) -> Option<ScanResult> {
+    if !line.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(line).ok()?;
+    let obj = val.as_object()?;
+    let detector = obj.get("DetectorName")?.as_str()?.trim().to_string();
+    if detector.is_empty() {
+        return None;
+    }
+    let verified = obj
+        .get("Verified")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let raw_secret = obj
+        .get("Raw")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let masked = mask_secret(&raw_secret);
+
+    // Extract SourceMetadata.Data.<Git|Github|Filesystem>.{file,commit,repository,link}
+    let mut file_path = String::new();
+    let mut commit = String::new();
+    let mut repo = String::new();
+    let mut link = String::new();
+
+    if let Some(data_obj) = obj
+        .get("SourceMetadata")
+        .and_then(|s| s.get("Data"))
+        .and_then(|d| d.as_object())
+    {
+        for (_, src_val) in data_obj {
+            if let Some(src_obj) = src_val.as_object() {
+                if let Some(f) = src_obj.get("file").and_then(|v| v.as_str()) {
+                    file_path = f.to_string();
+                }
+                if let Some(c) = src_obj.get("commit").and_then(|v| v.as_str()) {
+                    commit = c.chars().take(10).collect();
+                }
+                if let Some(r) = src_obj.get("repository").and_then(|v| v.as_str()) {
+                    repo = r.to_string();
+                }
+                if let Some(l) = src_obj.get("link").and_then(|v| v.as_str()) {
+                    link = l.to_string();
+                }
+            }
+        }
+    }
+
+    let mut ids_map = serde_json::Map::new();
+    ids_map.insert(
+        "detector".to_string(),
+        serde_json::Value::String(detector.clone()),
+    );
+    ids_map.insert(
+        "verified".to_string(),
+        serde_json::Value::String(verified.to_string()),
+    );
+    if !file_path.is_empty() {
+        ids_map.insert("file".to_string(), serde_json::Value::String(file_path.clone()));
+    }
+    if !commit.is_empty() {
+        ids_map.insert("commit".to_string(), serde_json::Value::String(commit));
+    }
+    if !repo.is_empty() {
+        ids_map.insert("repository".to_string(), serde_json::Value::String(repo));
+    }
+    if !raw_secret.is_empty() {
+        ids_map.insert(
+            "secret_preview".to_string(),
+            serde_json::Value::String(masked.clone()),
+        );
+        ids_map.insert("raw_secret".to_string(), serde_json::Value::String(raw_secret));
+    }
+
+    let url_or_preview = if !link.is_empty() {
+        link
+    } else if !file_path.is_empty() {
+        format!("{file_path} ({masked})")
+    } else {
+        masked
+    };
+
+    Some(ScanResult {
+        id: Uuid::new_v4().to_string(),
+        site: detector,
+        url: url_or_preview,
+        status: if verified {
+            "Verified".to_string()
+        } else {
+            "Unverified".to_string()
+        },
+        category: if !file_path.is_empty() {
+            Some(file_path)
+        } else {
+            None
+        },
+        tags: vec![if verified { "verified" } else { "unverified" }.to_string()],
+        confidence: None,
+        metadata: Some(serde_json::json!({ "ids": ids_map }).to_string()),
+    })
+}
+
+/// Parses `gallery-dl -g <url>` output lines (direct media URLs).
+fn parse_gallery_dl_line(line: &str) -> Option<ScanResult> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let host = derive_site_from_url(trimmed);
+        return Some(ScanResult {
+            id: Uuid::new_v4().to_string(),
+            site: host,
+            url: trimmed.to_string(),
+            status: "Found".to_string(),
+            category: Some("Media".to_string()),
+            tags: Vec::new(),
+            confidence: None,
+            metadata: None,
+        });
+    }
+    None
+}
+
+/// Parses `yt-dlp --dump-json --no-download <url>` output into Key/Value metadata rows.
+pub fn parse_ytdlp_json(raw: &str) -> Vec<ScanResult> {
+    let trimmed = raw.trim();
+    let json_slice = match trimmed.find('{') {
+        Some(idx) => &trimmed[idx..],
+        None => return Vec::new(),
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+        return Vec::new();
+    };
+    let Some(obj) = val.as_object() else {
+        return Vec::new();
+    };
+
+    let fields = [
+        ("Media", "Title", "title"),
+        ("Media", "Uploader", "uploader"),
+        ("Media", "Channel", "channel"),
+        ("Media", "Channel URL", "channel_url"),
+        ("Media", "Upload Date", "upload_date"),
+        ("Media", "Duration (s)", "duration"),
+        ("Media", "View Count", "view_count"),
+        ("Media", "Like Count", "like_count"),
+        ("Media", "Comment Count", "comment_count"),
+        ("Media", "Extractor", "extractor_key"),
+        ("Media", "Webpage URL", "webpage_url"),
+        ("Media", "Thumbnail", "thumbnail"),
+        ("Media", "Resolution", "resolution"),
+        ("Details", "Description", "description"),
+    ];
+
+    let mut results = Vec::new();
+    for (group, label, key) in fields {
+        if let Some(v) = obj.get(key) {
+            let text = match v {
+                serde_json::Value::String(s) => s.trim().to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                _ => continue,
+            };
+            if text.is_empty() {
+                continue;
+            }
+            results.push(ScanResult {
+                id: Uuid::new_v4().to_string(),
+                site: label.to_string(),
+                url: text,
+                status: "Metadata".to_string(),
+                category: Some(group.to_string()),
+                tags: Vec::new(),
+                confidence: None,
+                metadata: None,
+            });
+        }
+    }
+
+    results
+}
+
+/// Parses `ghunt email <target> --json <report>` output into flattened Key/Value rows.
+pub fn parse_ghunt_json(raw: &str) -> Vec<ScanResult> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+
+    fn flatten(
+        group: &str,
+        prefix: &str,
+        val: &serde_json::Value,
+        out: &mut Vec<ScanResult>,
+    ) {
+        match val {
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    let next_group = if prefix.is_empty() { k.as_str() } else { group };
+                    let next_prefix = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    flatten(next_group, &next_prefix, v, out);
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                if arr.is_empty() {
+                    return;
+                }
+                let primitives: Vec<String> = arr
+                    .iter()
+                    .filter_map(|el| match el {
+                        serde_json::Value::String(s) => Some(s.clone()),
+                        serde_json::Value::Number(n) => Some(n.to_string()),
+                        _ => None,
+                    })
+                    .collect();
+                if primitives.len() == arr.len() {
+                    out.push(ScanResult {
+                        id: Uuid::new_v4().to_string(),
+                        site: prefix.to_string(),
+                        url: primitives.join(", "),
+                        status: "Metadata".to_string(),
+                        category: Some(group.to_string()),
+                        tags: Vec::new(),
+                        confidence: None,
+                        metadata: None,
+                    });
+                } else {
+                    for (idx, el) in arr.iter().enumerate() {
+                        flatten(group, &format!("{prefix}[{idx}]"), el, out);
+                    }
+                }
+            }
+            serde_json::Value::String(s) if !s.trim().is_empty() => {
+                out.push(ScanResult {
+                    id: Uuid::new_v4().to_string(),
+                    site: prefix.to_string(),
+                    url: s.trim().to_string(),
+                    status: "Metadata".to_string(),
+                    category: Some(group.to_string()),
+                    tags: Vec::new(),
+                    confidence: None,
+                    metadata: None,
+                });
+            }
+            serde_json::Value::Number(n) => {
+                out.push(ScanResult {
+                    id: Uuid::new_v4().to_string(),
+                    site: prefix.to_string(),
+                    url: n.to_string(),
+                    status: "Metadata".to_string(),
+                    category: Some(group.to_string()),
+                    tags: Vec::new(),
+                    confidence: None,
+                    metadata: None,
+                });
+            }
+            serde_json::Value::Bool(b) => {
+                out.push(ScanResult {
+                    id: Uuid::new_v4().to_string(),
+                    site: prefix.to_string(),
+                    url: b.to_string(),
+                    status: "Metadata".to_string(),
+                    category: Some(group.to_string()),
+                    tags: Vec::new(),
+                    confidence: None,
+                    metadata: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    flatten("GHunt", "", &val, &mut results);
+    results
+}
+
 fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
     let caps = sherlock_regex().captures(line)?;
     let site = caps.get(1)?.as_str().trim().to_string();
@@ -1000,5 +1462,45 @@ mod tests {
         assert_eq!(meta["ids"]["og:title"], "Octocat Profile");
         assert_eq!(rows[1].confidence, Some(62.5));
         assert_eq!(rows[1].status, "Maybe");
+    }
+
+    #[test]
+    fn parses_subfinder_httpx_naabu_and_trufflehog_jsonl() {
+        let sf = parse_output_line(
+            &ParserType::SubfinderJsonl,
+            None,
+            r#"{"host":"api.example.com","source":"crtsh"}"#,
+        )
+        .unwrap();
+        assert_eq!(sf.site, "api.example.com");
+        assert_eq!(sf.category.as_deref(), Some("crtsh"));
+
+        let hx = parse_output_line(
+            &ParserType::HttpxJsonl,
+            None,
+            r#"{"url":"https://api.example.com","status_code":200,"title":"Example API","host":"93.184.216.34","tech":["Cloudflare","Nginx"]}"#,
+        )
+        .unwrap();
+        assert_eq!(hx.status, "200");
+        assert_eq!(hx.tags, vec!["Cloudflare", "Nginx"]);
+
+        let nb = parse_output_line(
+            &ParserType::NaabuJsonl,
+            None,
+            r#"{"host":"example.com","ip":"93.184.216.34","port":443,"protocol":"tcp"}"#,
+        )
+        .unwrap();
+        assert_eq!(nb.site, "example.com:443");
+        assert_eq!(nb.status, "Open (TCP)");
+
+        let th = parse_output_line(
+            &ParserType::TruffleHogJsonl,
+            None,
+            r#"{"DetectorName":"AWS","Verified":true,"Raw":"AKIAIOSFODNN7EXAMPLE","SourceMetadata":{"Data":{"Github":{"file":"config.env","commit":"abc1234567"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(th.site, "AWS");
+        assert_eq!(th.status, "Verified");
+        assert!(th.url.contains("AKIA••••••••MPLE"));
     }
 }

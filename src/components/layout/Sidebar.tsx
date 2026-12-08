@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   Command,
+  Package,
   Radar,
   Settings,
   Terminal,
@@ -19,6 +20,7 @@ export function Sidebar() {
     tools,
     selectedToolId,
     setSelectedToolId,
+    managerOverview,
     history,
     scanStatus,
     results,
@@ -51,10 +53,19 @@ export function Sidebar() {
       badge: history.length > 0 ? history.length : undefined,
     },
     {
-      id: "settings",
-      label: "Tools & Settings",
-      icon: Settings,
+      id: "manager",
+      label: "Tool Manager",
+      icon: Package,
       shortcut: "⌘3",
+      badge: managerOverview
+        ? `${managerOverview.states.filter((s) => s.installed).length}/${tools.length}`
+        : undefined,
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: Settings,
+      shortcut: "⌘4",
     },
   ];
 

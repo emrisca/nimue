@@ -14,7 +14,64 @@ export type ParserType =
   | "user_scanner_json"
   | "maigret_json"
   | "ghosttrack_json"
-  | "social_analyzer_json";
+  | "social_analyzer_json"
+  | "subfinder_jsonl"
+  | "httpx_jsonl"
+  | "naabu_jsonl"
+  | "truffle_hog_jsonl"
+  | "ytdlp_json"
+  | "gallery_dl_line"
+  | "ghunt_json";
+
+export type InstallSource = "managed" | "system_path";
+export type InstallMethod =
+  | "github_release"
+  | "pip_venv"
+  | "git_repo"
+  | "system_only";
+
+export interface ToolInstallSpec {
+  method: InstallMethod;
+  github_repo?: string | null;
+  binary_name?: string | null;
+  pip_package?: string | null;
+  git_url?: string | null;
+}
+
+export interface ManagerToolState {
+  tool_id: string;
+  installed: boolean;
+  source?: InstallSource | null;
+  executable_path?: string | null;
+  size_bytes: number;
+  installed_at?: string | null;
+}
+
+export interface ManagerOverview {
+  tools_dir: string;
+  total_size_bytes: number;
+  states: ManagerToolState[];
+}
+
+export interface ManagerOutputEvent {
+  tool_id: string;
+  entry: {
+    timestamp: string;
+    stream: string;
+    line: string;
+  };
+}
+
+export interface ManagerStatusEvent {
+  tool_id: string;
+  status: string;
+  message?: string | null;
+}
+
+export interface GhuntAuthStatus {
+  authenticated: boolean;
+  creds_path: string;
+}
 
 export interface FlagDefinition {
   id: string;
@@ -52,8 +109,10 @@ export interface ToolDefinition {
   id: string;
   name: string;
   description: string;
+  category?: string;
   executable: string;
   input_type: InputType;
+  multiline_input?: boolean;
   result_view: ResultView;
   target_flag?: string | null;
   output_file_flag?: string | null;
@@ -67,6 +126,7 @@ export interface ToolDefinition {
   parser_pattern?: string | null;
   docs_url?: string | null;
   updater?: ToolUpdaterConfig | null;
+  install_spec?: ToolInstallSpec | null;
 }
 
 export interface ToolTestResult {

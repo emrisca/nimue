@@ -3,9 +3,14 @@ import { Sidebar } from "./components/layout/Sidebar";
 import { CommandPalette } from "./components/layout/CommandPalette";
 import { NewScanView } from "./components/scan/NewScanView";
 import { HistoryView } from "./components/history/HistoryView";
+import { ToolManagerView } from "./components/manager/ToolManagerView";
 import { SettingsView } from "./components/settings/SettingsView";
 import { useNimueStore } from "./store/useNimueStore";
-import { subscribeScanEvents, subscribeUpdaterEvents } from "./lib/tauri";
+import {
+  subscribeManagerEvents,
+  subscribeScanEvents,
+  subscribeUpdaterEvents,
+} from "./lib/tauri";
 
 export function App() {
   const {
@@ -20,6 +25,7 @@ export function App() {
     handleCompleteEvent,
     appendUpdaterLog,
     handleUpdaterComplete,
+    appendManagerLog,
   } = useNimueStore();
 
   // Initialize state and subscribe to Tauri streaming events
@@ -41,8 +47,12 @@ export function App() {
         onOutput: (ev) => appendUpdaterLog(ev.entry),
         onComplete: (ev) => handleUpdaterComplete(ev.tool_id, ev.status),
       }),
-    ]).then(([scanFns, updaterFns]) => {
-      const all = [...scanFns, ...updaterFns];
+      subscribeManagerEvents({
+        onOutput: (ev) => appendManagerLog(ev.entry),
+        onStatus: () => {},
+      }),
+    ]).then(([scanFns, updaterFns, managerFns]) => {
+      const all = [...scanFns, ...updaterFns, ...managerFns];
       if (active) {
         unlisteners = all;
       } else {
@@ -62,6 +72,7 @@ export function App() {
     handleCompleteEvent,
     appendUpdaterLog,
     handleUpdaterComplete,
+    appendManagerLog,
   ]);
 
   // Global keyboard shortcuts (Linear-style)
@@ -81,6 +92,9 @@ export function App() {
         setActiveView("history");
       } else if (e.key === "3") {
         e.preventDefault();
+        setActiveView("manager");
+      } else if (e.key === "4") {
+        e.preventDefault();
         setActiveView("settings");
       } else if (e.key === "`") {
         e.preventDefault();
@@ -98,6 +112,7 @@ export function App() {
       <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         {activeView === "scan" && <NewScanView />}
         {activeView === "history" && <HistoryView />}
+        {activeView === "manager" && <ToolManagerView />}
         {activeView === "settings" && <SettingsView />}
       </main>
       <CommandPalette />
