@@ -137,18 +137,30 @@ export function NewScanView() {
 
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
-      {/* Top Header */}
-      <header className="h-12 px-6 flex items-center justify-between border-b border-border shrink-0">
-        <div className="flex items-center gap-3">
-          <h1 className="text-[16px] font-semibold tracking-tight text-white">
+      {/* Top Header (drag region merged with macOS title bar) */}
+      <header
+        data-tauri-drag-region
+        className="h-11 px-6 flex items-center justify-between border-b border-border shrink-0 select-none"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-3 min-w-0"
+        >
+          <h1
+            data-tauri-drag-region
+            className="text-[15px] font-semibold tracking-tight text-white shrink-0"
+          >
             New Scan
           </h1>
-          <span className="text-[12px] text-muted">
+          <span
+            data-tauri-drag-region
+            className="text-[12px] text-muted truncate"
+          >
             {selectedTool?.description}
           </span>
         </div>
 
-        <div className="flex items-center gap-3 text-[12px]">
+        <div className="flex items-center gap-3 text-[12px] shrink-0">
           {scanStatus !== "idle" && (
             <div className="flex items-center gap-2 font-mono">
               <StatusBadge status={scanStatus} />
@@ -159,6 +171,15 @@ export function NewScanView() {
               <span className="text-white">
                 {results.length} found
               </span>
+              {!isRunning && (
+                <button
+                  type="button"
+                  onClick={clearActiveScan}
+                  className="ml-1 px-2 py-0.5 rounded-sm border border-border font-sans text-[11px] text-muted hover:text-white hover:bg-white/[0.04] transition-colors duration-150"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )}
         </div>

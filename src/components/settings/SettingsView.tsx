@@ -3,18 +3,97 @@ import {
   CheckCircle2,
   FolderOpen,
   Loader2,
+  Plus,
   RotateCcw,
   Save,
   Terminal,
+  Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import { useNimueStore } from "../../store/useNimueStore";
-import type { ToolDefinition, ToolTestResult } from "../../types/tool";
+import type { ParserType, ToolDefinition, ToolTestResult } from "../../types/tool";
 import { pickExecutableFile, testToolConnection } from "../../lib/tauri";
 
+const TOOL_PRESETS: Record<string, ToolDefinition> = {
+  maigret: {
+    id: "maigret",
+    name: "Maigret",
+    description: "Collect a dossier on a person by username across 3000+ sites.",
+    executable: "maigret",
+    default_args: ["--no-progressbar"],
+    version_args: ["--version"],
+    target_placeholder: "Enter username (e.g. johndoe)",
+    supported_flags: [
+      {
+        id: "timeout",
+        label: "Timeout (s)",
+        flag: "--timeout",
+        kind: "number",
+        description: "Time in seconds to wait for response.",
+        default_value: 10,
+        placeholder: "10",
+        min: 1,
+        max: 120,
+      },
+      {
+        id: "top_sites",
+        label: "Top Sites Limit",
+        flag: "--top-sites",
+        kind: "number",
+        description: "Count of top sites to check.",
+        default_value: 500,
+        placeholder: "500",
+        min: 10,
+        max: 3000,
+      },
+      {
+        id: "all_sites",
+        label: "Check All Sites",
+        flag: "-a",
+        kind: "boolean",
+        description: "Use all sites for scan.",
+        default_value: false,
+      },
+    ],
+    parser_type: "sherlock_line",
+    docs_url: "https://github.com/soxoj/maigret",
+  },
+  holehe: {
+    id: "holehe",
+    name: "Holehe",
+    description: "Check if an email address is attached to accounts on 120+ sites.",
+    executable: "holehe",
+    default_args: ["--only-used", "--no-color"],
+    version_args: ["--help"],
+    target_placeholder: "Enter email (e.g. user@example.com)",
+    supported_flags: [
+      {
+        id: "timeout",
+        label: "Timeout (s)",
+        flag: "-T",
+        kind: "number",
+        description: "Max request timeout in seconds.",
+        default_value: 10,
+        placeholder: "10",
+        min: 1,
+        max: 60,
+      },
+    ],
+    parser_type: "regex_line",
+    parser_pattern: "^\\[\\+\\]\\s+(?P<site>\\S+)",
+    docs_url: "https://github.com/megadose/holehe",
+  },
+};
+
 export function SettingsView() {
-  const { tools, appDataPath, saveToolConfig, resetToolConfigs } =
-    useNimueStore();
+  const {
+    tools,
+    appDataPath,
+    saveToolConfig,
+    removeToolConfig,
+    resetToolConfigs,
+  } = useNimueStore();
 
   const [drafts, setDrafts] = useState<Record<string, ToolDefinition>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -22,6 +101,16 @@ export function SettingsView() {
     Record<string, ToolTestResult>
   >({});
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+
+  // Add tool modal form state
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newExe, setNewExe] = useState("");
+  const [newDefaultArgs, setNewDefaultArgs] = useState("");
+  const [newParser, setNewParser] = useState<ParserType>("sherlock_line");
+  const [newPattern, setNewPattern] = useState("");
 
   useEffect(() => {
     const next: Record<string, ToolDefinition> = {};
@@ -78,26 +167,83 @@ export function SettingsView() {
     }
   };
 
+  const handleAddPreset = async (presetKey: string) => {
+    const preset = TOOL_PRESETS[presetKey];
+    if (!preset) return;
+    await saveToolConfig(preset);
+    setAddModalOpen(false);
+  };
+
+  const handleAddCustomTool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = newId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    if (!id || !newName.trim() || !newExe.trim()) return;
+
+    await saveToolConfig({
+      id,
+      name: newName.trim(),
+      description: newDesc.trim() || "Custom OSINT CLI tool",
+      executable: newExe.trim(),
+      default_args: newDefaultArgs
+        .split(/\s+/)
+        .filter((s) => s.length > 0),
+      version_args: ["--version"],
+      target_placeholder: "Enter target identifier...",
+      supported_flags: [],
+      parser_type: newParser,
+      parser_pattern: newParser === "regex_line" ? newPattern.trim() || null : null,
+    });
+
+    setNewId("");
+    setNewName("");
+    setNewDesc("");
+    setNewExe("");
+    setNewDefaultArgs("");
+    setNewParser("sherlock_line");
+    setNewPattern("");
+    setAddModalOpen(false);
+  };
+
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
-      <header className="h-12 px-6 flex items-center justify-between border-b border-border shrink-0">
-        <div className="flex items-center gap-3">
-          <h1 className="text-[16px] font-semibold tracking-tight text-white">
+      <header
+        data-tauri-drag-region
+        className="h-11 px-6 flex items-center justify-between border-b border-border shrink-0 select-none"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-3 min-w-0">
+          <h1
+            data-tauri-drag-region
+            className="text-[15px] font-semibold tracking-tight text-white shrink-0"
+          >
             Tools & Settings
           </h1>
-          <span className="text-[12px] text-muted">
+          <span
+            data-tauri-drag-region
+            className="text-[12px] text-muted truncate"
+          >
             Configure local executables, Python venvs, and verify CLI connections
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void resetToolConfigs()}
-          className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset Defaults</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="h-7 px-2.5 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white flex items-center gap-1.5 transition-colors duration-150"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Tool</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void resetToolConfigs()}
+            className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Defaults</span>
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
@@ -153,6 +299,17 @@ export function SettingsView() {
                     <Save className="w-3.5 h-3.5" />
                     <span>{savedId === tool.id ? "Saved" : "Save"}</span>
                   </button>
+
+                  {tools.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => void removeToolConfig(tool.id)}
+                      title={`Remove ${tool.name}`}
+                      className="h-8 w-8 rounded-md border border-border flex items-center justify-center text-muted hover:text-high hover:bg-white/[0.04] transition-colors duration-150"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -251,10 +408,11 @@ export function SettingsView() {
           </h2>
           <p className="text-[13px] text-muted">
             Nimue stores scan history and custom tool definitions locally as
-            JSON. To register additional CLI tools (such as Maigret or Holehe),
-            edit <code className="font-mono text-white/80">tools.json</code> in
-            your app data directory or see{" "}
-            <code className="font-mono text-white/80">docs/ADDING_TOOLS.md</code>.
+            JSON. You can add tools above or edit{" "}
+            <code className="font-mono text-white/80">tools.json</code> directly
+            in your app data directory (see{" "}
+            <code className="font-mono text-white/80">docs/ADDING_TOOLS.md</code>
+            ).
           </p>
           {appDataPath && (
             <div className="px-2.5 py-1.5 rounded-md bg-bg border border-border font-mono text-[12px] text-muted break-all">
@@ -263,6 +421,142 @@ export function SettingsView() {
           )}
         </section>
       </div>
+
+      {/* Add Tool Modal */}
+      {addModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+          onClick={() => setAddModalOpen(false)}
+        >
+          <div
+            className="w-[480px] max-w-[92vw] bg-sidebar border border-border-strong rounded-lg shadow-modal overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-11 px-4 flex items-center justify-between border-b border-border">
+              <h2 className="text-[14px] font-semibold text-white">
+                Register OSINT CLI Tool
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="p-1 rounded-sm text-muted hover:text-white hover:bg-white/[0.04]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {/* Quick Presets */}
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                  Quick Presets
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {Object.entries(TOOL_PRESETS).map(([key, preset]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => void handleAddPreset(key)}
+                      className="p-2.5 rounded-md bg-bg border border-border hover:border-brand text-left transition-colors duration-150"
+                    >
+                      <div className="text-[13px] font-medium text-white">
+                        + {preset.name}
+                      </div>
+                      <div className="text-[11px] text-muted truncate mt-0.5">
+                        {preset.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
+                  Custom CLI Tool
+                </span>
+                <form onSubmit={handleAddCustomTool} className="mt-2 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={newId}
+                      onChange={(e) => setNewId(e.target.value)}
+                      placeholder="id (e.g. social-analyzer)"
+                      className="h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[12px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="Display Name"
+                      className="h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={newExe}
+                    onChange={(e) => setNewExe(e.target.value)}
+                    placeholder="Executable (e.g. maigret or python3 -m tool)"
+                    className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[12px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                  />
+                  <input
+                    type="text"
+                    value={newDefaultArgs}
+                    onChange={(e) => setNewDefaultArgs(e.target.value)}
+                    placeholder="Default args (optional, space-separated)"
+                    className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[12px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                  />
+                  <input
+                    type="text"
+                    value={newDesc}
+                    onChange={(e) => setNewDesc(e.target.value)}
+                    placeholder="Short description"
+                    className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={newParser}
+                      onChange={(e) => setNewParser(e.target.value as ParserType)}
+                      className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
+                    >
+                      <option value="sherlock_line">sherlock_line ([+] Site: URL)</option>
+                      <option value="regex_line">regex_line (custom regex)</option>
+                      <option value="json_lines">json_lines</option>
+                      <option value="csv_line">csv_line</option>
+                    </select>
+                    {newParser === "regex_line" && (
+                      <input
+                        type="text"
+                        value={newPattern}
+                        onChange={(e) => setNewPattern(e.target.value)}
+                        placeholder="(?P<site>...) (?P<url>...)"
+                        className="h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[12px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+                      />
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddModalOpen(false)}
+                      className="h-8 px-3 rounded-md border border-border text-[12px] text-muted hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-8 px-3 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white"
+                    >
+                      Save Tool
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

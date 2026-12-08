@@ -60,16 +60,21 @@ export function Sidebar() {
 
   return (
     <aside className="w-[240px] shrink-0 h-full bg-sidebar border-r border-border flex flex-col select-none">
-      {/* Brand header */}
-      <div className="h-12 px-3 flex items-center justify-between border-b border-border">
-        <div className="flex items-center gap-2">
+      {/* Brand header — merges cleanly with macOS Overlay traffic lights */}
+      <div
+        data-tauri-drag-region
+        className="h-11 pl-[78px] pr-3 flex items-center justify-between border-b border-border"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 pointer-events-none"
+        >
           <div className="w-5 h-5 rounded-sm bg-brand flex items-center justify-center text-[11px] font-semibold text-white tracking-tight">
             N
           </div>
           <span className="text-[14px] font-semibold tracking-tight text-white">
             Nimue
           </span>
-          <span className="text-[11px] font-mono text-muted">v0.1</span>
         </div>
 
         <button

@@ -11,7 +11,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
         description: "Hunt down social media accounts by username across 400+ social networks."
             .to_string(),
         executable: "sherlock".to_string(),
-        default_args: vec!["--print-found".to_string(), "--no-txt".to_string()],
+        default_args: vec!["--print-found".to_string(), "--no-color".to_string()],
         version_args: vec!["--version".to_string()],
         target_placeholder: "Enter username (e.g. johndoe)".to_string(),
         supported_flags: vec![
@@ -61,11 +61,11 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                 max: None,
             },
             FlagDefinition {
-                id: "tor".to_string(),
-                label: "Use Tor".to_string(),
-                flag: "--tor".to_string(),
+                id: "local".to_string(),
+                label: "Use Local Manifest".to_string(),
+                flag: "--local".to_string(),
                 kind: FlagKind::Boolean,
-                description: "Make requests over Tor (requires local Tor installation)."
+                description: "Force use of local data.json file instead of remote fetch."
                     .to_string(),
                 default_value: Some(json!(false)),
                 placeholder: None,

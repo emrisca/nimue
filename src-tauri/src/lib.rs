@@ -26,6 +26,17 @@ fn update_tool(app: AppHandle, tool: ToolDefinition) -> Result<Vec<ToolDefinitio
 }
 
 #[tauri::command]
+fn delete_tool(app: AppHandle, tool_id: String) -> Result<Vec<ToolDefinition>, String> {
+    let mut tools = storage::load_tools(&app)?;
+    if tools.len() <= 1 {
+        return Err("Cannot remove the last remaining tool".to_string());
+    }
+    tools.retain(|t| t.id != tool_id);
+    storage::save_tools(&app, &tools)?;
+    Ok(tools)
+}
+
+#[tauri::command]
 fn reset_tools(app: AppHandle) -> Result<Vec<ToolDefinition>, String> {
     let defaults = registry::default_tools();
     storage::save_tools(&app, &defaults)?;
@@ -65,6 +76,7 @@ pub fn run() {
             test_tool_connection,
             list_tools,
             update_tool,
+            delete_tool,
             reset_tools,
             list_scan_history,
             get_scan_record,

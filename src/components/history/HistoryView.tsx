@@ -42,7 +42,10 @@ export function HistoryView() {
   if (selectedHistoryRecord) {
     return (
       <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
-        <header className="h-12 px-6 flex items-center justify-between border-b border-border shrink-0">
+        <header
+          data-tauri-drag-region
+          className="h-11 px-6 flex items-center justify-between border-b border-border shrink-0 select-none"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -105,9 +108,15 @@ export function HistoryView() {
 
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col bg-bg overflow-hidden">
-      <header className="h-12 px-6 flex items-center justify-between border-b border-border shrink-0">
-        <div className="flex items-center gap-3">
-          <h1 className="text-[16px] font-semibold tracking-tight text-white">
+      <header
+        data-tauri-drag-region
+        className="h-11 px-6 flex items-center justify-between border-b border-border shrink-0 select-none"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-3">
+          <h1
+            data-tauri-drag-region
+            className="text-[15px] font-semibold tracking-tight text-white"
+          >
             Scan History
           </h1>
           <span className="font-mono text-[12px] text-muted">

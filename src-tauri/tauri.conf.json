@@ -18,7 +18,9 @@
         "minWidth": 960,
         "minHeight": 640,
         "backgroundColor": "#171723",
-        "resizable": true
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

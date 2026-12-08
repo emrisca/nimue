@@ -10,7 +10,7 @@ const FALLBACK_SHERLOCK: ToolDefinition = {
   name: "Sherlock",
   description: "Hunt down social media accounts by username across 400+ social networks.",
   executable: "sherlock",
-  default_args: ["--print-found", "--no-txt"],
+  default_args: ["--print-found", "--no-color"],
   version_args: ["--version"],
   target_placeholder: "Enter username (e.g. johndoe)",
   supported_flags: [
@@ -52,11 +52,11 @@ const FALLBACK_SHERLOCK: ToolDefinition = {
       placeholder: "GitHub",
     },
     {
-      id: "tor",
-      label: "Use Tor",
-      flag: "--tor",
+      id: "local",
+      label: "Use Local Manifest",
+      flag: "--local",
       kind: "boolean",
-      description: "Make requests over Tor (requires local Tor installation).",
+      description: "Force use of local data.json file instead of remote fetch.",
       default_value: false,
     },
   ],
@@ -103,6 +103,7 @@ interface NimueState {
   clearSelectedHistory: () => void;
 
   saveToolConfig: (tool: ToolDefinition) => Promise<void>;
+  removeToolConfig: (toolId: string) => Promise<void>;
   resetToolConfigs: () => Promise<void>;
 
   startScan: (toolId: string, target: string, args: string[]) => Promise<void>;
@@ -207,13 +208,39 @@ export const useNimueStore = create<NimueState>((set, get) => ({
 
   saveToolConfig: async (tool) => {
     if (!tauri.isTauriRuntime()) {
-      set((s) => ({
-        tools: s.tools.map((t) => (t.id === tool.id ? tool : t)),
-      }));
+      set((s) => {
+        const exists = s.tools.some((t) => t.id === tool.id);
+        return {
+          tools: exists
+            ? s.tools.map((t) => (t.id === tool.id ? tool : t))
+            : [...s.tools, tool],
+        };
+      });
       return;
     }
     const updated = await tauri.updateTool(tool);
     set({ tools: updated });
+  },
+
+  removeToolConfig: async (toolId) => {
+    if (!tauri.isTauriRuntime()) {
+      set((s) => {
+        if (s.tools.length <= 1) return s;
+        const next = s.tools.filter((t) => t.id !== toolId);
+        return {
+          tools: next,
+          selectedToolId:
+            s.selectedToolId === toolId ? next[0].id : s.selectedToolId,
+        };
+      });
+      return;
+    }
+    const updated = await tauri.deleteTool(toolId);
+    set((s) => ({
+      tools: updated,
+      selectedToolId:
+        s.selectedToolId === toolId ? updated[0]?.id ?? "" : s.selectedToolId,
+    }));
   },
 
   resetToolConfigs: async () => {

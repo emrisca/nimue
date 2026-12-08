@@ -191,4 +191,33 @@ mod tests {
         assert_eq!(res.site, "GitLab");
         assert_eq!(res.url, "https://gitlab.com/octocat");
     }
+
+    #[test]
+    fn parses_live_sherlock_016_output_transcript() {
+        let transcript = [
+            "[*] Checking username ironman1alex on:",
+            "",
+            "[+] 7Cups: https://www.7cups.com/@ironman1alex",
+            "[+] F3.cool: https://f3.cool/ironman1alex/",
+            "[+] Houzz: https://houzz.com/user/ironman1alex",
+            "[+] Minecraft: https://api.mojang.com/users/profiles/minecraft/ironman1alex",
+            "[+] Snapchat: https://www.snapchat.com/add/ironman1alex",
+            "",
+            "[*] Search completed with 5 results",
+            "Try OSINTSearch: https://osintsearch.org",
+        ];
+
+        let parsed: Vec<ScanResult> = transcript
+            .iter()
+            .filter_map(|line| parse_output_line(&ParserType::SherlockLine, None, line))
+            .collect();
+
+        assert_eq!(parsed.len(), 5);
+        assert_eq!(parsed[0].site, "7Cups");
+        assert_eq!(parsed[1].site, "F3.cool");
+        assert_eq!(parsed[2].site, "Houzz");
+        assert_eq!(parsed[3].site, "Minecraft");
+        assert_eq!(parsed[4].site, "Snapchat");
+        assert_eq!(parsed[4].url, "https://www.snapchat.com/add/ironman1alex");
+    }
 }

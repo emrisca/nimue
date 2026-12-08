@@ -50,6 +50,10 @@ export async function updateTool(tool: ToolDefinition): Promise<ToolDefinition[]
   return invoke<ToolDefinition[]>("update_tool", { tool });
 }
 
+export async function deleteTool(toolId: string): Promise<ToolDefinition[]> {
+  return invoke<ToolDefinition[]>("delete_tool", { toolId });
+}
+
 export async function resetTools(): Promise<ToolDefinition[]> {
   return invoke<ToolDefinition[]>("reset_tools");
 }
