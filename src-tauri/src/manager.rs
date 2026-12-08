@@ -434,6 +434,51 @@ pub fn list_tool_manager_status(app: AppHandle) -> Result<ManagerOverview, Strin
             }
         }
 
+        // Check Nimue's managed tools/bin and tools/venvs directories directly
+        let bin_name = tool
+            .install_spec
+            .as_ref()
+            .and_then(|s| s.binary_name.as_deref())
+            .unwrap_or(&tool.id);
+        let managed_bin = tools_bin_dir(&app)?.join(if cfg!(windows) {
+            format!("{bin_name}.exe")
+        } else {
+            bin_name.to_string()
+        });
+        let managed_venv_dir = tools_venvs_dir(&app)?.join(&tool.id);
+        let managed_venv_bin = if cfg!(windows) {
+            managed_venv_dir.join("Scripts").join(format!("{bin_name}.exe"))
+        } else {
+            managed_venv_dir.join("bin").join(bin_name)
+        };
+
+        if managed_bin.is_file() {
+            let size = dir_size_bytes(&managed_bin);
+            let path_str = managed_bin.to_string_lossy().to_string();
+            states.push(ManagerToolState {
+                tool_id: tool.id.clone(),
+                installed: true,
+                source: Some(InstallSource::Managed),
+                executable_path: Some(path_str),
+                size_bytes: size,
+                installed_at: None,
+            });
+            continue;
+        }
+        if managed_venv_bin.is_file() {
+            let size = dir_size_bytes(&managed_venv_dir);
+            let path_str = managed_venv_bin.to_string_lossy().to_string();
+            states.push(ManagerToolState {
+                tool_id: tool.id.clone(),
+                installed: true,
+                source: Some(InstallSource::Managed),
+                executable_path: Some(path_str),
+                size_bytes: size,
+                installed_at: None,
+            });
+            continue;
+        }
+
         // Check if tool's configured executable is already available on system PATH / disk
         let detected = split_command_string(&tool.executable)
             .ok()
@@ -756,30 +801,151 @@ pub async fn install_tool(app: AppHandle, tool_id: String) -> Result<ManagerOver
 }
 
 #[tauri::command]
-pub fn uninstall_tool(app: AppHandle, tool_id: String) -> Result<ManagerOverview, String> {
+pub async fn uninstall_tool(app: AppHandle, tool_id: String) -> Result<ManagerOverview, String> {
     let mut manifest = load_manifest(&app);
     let mut tools = load_tools(&app)?;
+    let tool_opt = tools.iter().find(|t| t.id == tool_id).cloned();
 
+    emit_status(
+        &app,
+        &tool_id,
+        "uninstalling",
+        Some(format!("Removing {}...", tool_id)),
+    );
+
+    let bin_name = tool_opt
+        .as_ref()
+        .and_then(|t| t.install_spec.as_ref())
+        .and_then(|s| s.binary_name.as_deref())
+        .unwrap_or(&tool_id)
+        .to_string();
+
+    // 1. Remove any Nimue-managed files (bin, venv, repo)
     if let Some(entry) = manifest.entries.remove(&tool_id) {
         if entry.source == InstallSource::Managed {
             let p = Path::new(&entry.executable_path);
-            let venv_dir = tools_venvs_dir(&app)?.join(&tool_id);
-            let repo_dir = tools_repos_dir(&app)?.join(&tool_id);
-
-            if venv_dir.exists() {
-                let _ = fs::remove_dir_all(&venv_dir);
-            }
-            if repo_dir.exists() {
-                let _ = fs::remove_dir_all(&repo_dir);
-            }
             if p.is_file() && p.starts_with(tools_bin_dir(&app)?) {
                 let _ = fs::remove_file(p);
+                emit_log(
+                    &app,
+                    &tool_id,
+                    "stdout",
+                    format!("Deleted managed binary: {}", p.display()),
+                );
             }
         }
-        save_manifest(&app, &manifest)?;
+        let _ = save_manifest(&app, &manifest);
     }
 
-    // Reset executable back to bare default name so it's no longer pointing to a deleted managed path
+    let managed_bin = tools_bin_dir(&app)?.join(if cfg!(windows) {
+        format!("{bin_name}.exe")
+    } else {
+        bin_name.clone()
+    });
+    if managed_bin.is_file() {
+        let _ = fs::remove_file(&managed_bin);
+        emit_log(
+            &app,
+            &tool_id,
+            "stdout",
+            format!("Deleted managed binary: {}", managed_bin.display()),
+        );
+    }
+
+    let venv_dir = tools_venvs_dir(&app)?.join(&tool_id);
+    if venv_dir.exists() {
+        let _ = fs::remove_dir_all(&venv_dir);
+        emit_log(
+            &app,
+            &tool_id,
+            "stdout",
+            format!("Deleted managed venv: {}", venv_dir.display()),
+        );
+    }
+
+    let repo_dir = tools_repos_dir(&app)?.join(&tool_id);
+    if repo_dir.exists() {
+        let _ = fs::remove_dir_all(&repo_dir);
+        emit_log(
+            &app,
+            &tool_id,
+            "stdout",
+            format!("Deleted managed repo: {}", repo_dir.display()),
+        );
+    }
+
+    // 2. Also uninstall system-level installations (uv tool, Homebrew, or cloned GhostTrack)
+    let home = std::env::var("HOME").unwrap_or_default();
+
+    if tool_id == "ghosttrack" && !home.is_empty() {
+        let gt_dir = Path::new(&home).join(".local/share/nimue/tools/GhostTrack");
+        if gt_dir.exists() {
+            let _ = fs::remove_dir_all(&gt_dir);
+            emit_log(
+                &app,
+                &tool_id,
+                "stdout",
+                format!("Deleted GhostTrack directory: {}", gt_dir.display()),
+            );
+        }
+    }
+
+    // Check if installed via `uv tool` (`~/.local/share/uv/tools/<pkg>`)
+    if !home.is_empty() && find_executable_on_path("uv").is_some() {
+        let mut candidate_pkgs: Vec<String> = vec![tool_id.to_lowercase()];
+        if let Some(pkg) = tool_opt
+            .as_ref()
+            .and_then(|t| t.updater.as_ref())
+            .and_then(|u| u.package_name.as_deref())
+        {
+            candidate_pkgs.push(pkg.to_lowercase());
+        }
+        if let Some(pkg) = tool_opt
+            .as_ref()
+            .and_then(|t| t.install_spec.as_ref())
+            .and_then(|s| s.pip_package.as_deref())
+        {
+            if !pkg.starts_with("git+") {
+                candidate_pkgs.push(pkg.to_lowercase());
+            }
+        }
+        candidate_pkgs.sort();
+        candidate_pkgs.dedup();
+
+        for pkg in candidate_pkgs {
+            let uv_dir = Path::new(&home).join(".local/share/uv/tools").join(&pkg);
+            if uv_dir.exists() {
+                let _ = run_streaming_cmd(
+                    &app,
+                    &tool_id,
+                    "uv",
+                    &["tool".to_string(), "uninstall".to_string(), pkg],
+                    None,
+                )
+                .await;
+            }
+        }
+    }
+
+    // Check if installed via Homebrew (`/opt/homebrew/` or `/usr/local/Cellar/`)
+    if let Some(sys_path) = find_executable_on_path(&bin_name) {
+        let resolved = fs::canonicalize(&sys_path).unwrap_or(sys_path);
+        let resolved_str = resolved.to_string_lossy();
+        if (resolved_str.contains("/opt/homebrew/") || resolved_str.contains("/usr/local/Cellar/"))
+            && find_executable_on_path("brew").is_some()
+        {
+            let _ = run_streaming_cmd(
+                &app,
+                &tool_id,
+                "brew",
+                &["uninstall".to_string(), bin_name.clone()],
+                None,
+            )
+            .await;
+        }
+    }
+
+    // Reset executable back to bare default name so it no longer points to a removed path
     if let Some(default_tool) = crate::registry::default_tools()
         .into_iter()
         .find(|t| t.id == tool_id)
@@ -794,7 +960,7 @@ pub fn uninstall_tool(app: AppHandle, tool_id: String) -> Result<ManagerOverview
         &app,
         &tool_id,
         "uninstalled",
-        Some(format!("Uninstalled {}", tool_id)),
+        Some(format!("Removed {}", tool_id)),
     );
     list_tool_manager_status(app)
 }

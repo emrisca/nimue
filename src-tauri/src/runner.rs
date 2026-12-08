@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{oneshot, Mutex};
@@ -34,6 +34,44 @@ impl Default for RunnerState {
             cancel_senders: Arc::new(Mutex::new(HashMap::new())),
         }
     }
+}
+
+/// Resolves a tool's executable: if the configured executable is a bare name
+/// and a Nimue-managed binary exists in `<app_data_dir>/tools/bin` or
+/// `<app_data_dir>/tools/venvs/<id>/bin`, prefer that managed binary.
+fn resolve_tool_executable(app: &AppHandle, tool: &crate::models::ToolDefinition) -> String {
+    if std::path::Path::new(&tool.executable).is_absolute() || tool.executable.contains(' ') {
+        return tool.executable.clone();
+    }
+    if let Ok(app_dir) = app.path().app_data_dir() {
+        let bin_name = tool
+            .install_spec
+            .as_ref()
+            .and_then(|s| s.binary_name.as_deref())
+            .unwrap_or(&tool.id);
+        let managed_bin = app_dir.join("tools").join("bin").join(if cfg!(windows) {
+            format!("{bin_name}.exe")
+        } else {
+            bin_name.to_string()
+        });
+        if managed_bin.is_file() {
+            return format!("\"{}\"", managed_bin.to_string_lossy());
+        }
+        let managed_venv = app_dir
+            .join("tools")
+            .join("venvs")
+            .join(&tool.id)
+            .join(if cfg!(windows) { "Scripts" } else { "bin" })
+            .join(if cfg!(windows) {
+                format!("{bin_name}.exe")
+            } else {
+                bin_name.to_string()
+            });
+        if managed_venv.is_file() {
+            return format!("\"{}\"", managed_venv.to_string_lossy());
+        }
+    }
+    tool.executable.clone()
 }
 
 /// Builds a PATH string that includes common macOS / Linux developer bin paths
@@ -94,7 +132,8 @@ pub async fn run_tool_scan(
     let scan_tmp_dir = temp_scans_root().join(&scan_id);
     let _ = fs::create_dir_all(&scan_tmp_dir);
 
-    let (program, mut full_args) = split_command_string(&tool.executable)?;
+    let resolved_exe = resolve_tool_executable(&app, &tool);
+    let (program, mut full_args) = split_command_string(&resolved_exe)?;
     full_args.extend(tool.default_args.clone());
 
     // Extract internal mode flags and sanitize tool-specific flag interactions
@@ -607,7 +646,7 @@ pub async fn test_tool_connection(
 
     let exe_str = executable_override
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or(tool.executable);
+        .unwrap_or_else(|| resolve_tool_executable(&app, &tool));
 
     let (program, mut args) = split_command_string(&exe_str)?;
     if tool.version_args.is_empty() {

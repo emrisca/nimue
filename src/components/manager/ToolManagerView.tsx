@@ -96,6 +96,13 @@ export function ToolManagerView() {
 
   const [wipeModalOpen, setWipeModalOpen] = useState(false);
   const [wiping, setWiping] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<{
+    id: string;
+    name: string;
+    source: string;
+    path: string;
+  } | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const stateById = useMemo(() => {
     const map = new Map(
@@ -139,6 +146,18 @@ export function ToolManagerView() {
       setWipeModalOpen(false);
     } finally {
       setWiping(false);
+    }
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!removeTarget) return;
+    setRemoving(true);
+    setManagerLogsOpen(true);
+    try {
+      await uninstallManagedTool(removeTarget.id);
+      setRemoveTarget(null);
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -340,15 +359,22 @@ export function ToolManagerView() {
                         >
                           Path
                         </button>
-                        {installed && isManaged && (
+                        {installed && (
                           <button
                             type="button"
-                            onClick={() => void uninstallManagedTool(tool.id)}
-                            title={`Uninstall managed ${tool.name}`}
+                            onClick={() =>
+                              setRemoveTarget({
+                                id: tool.id,
+                                name: tool.name,
+                                source: isManaged ? "Managed" : "System PATH",
+                                path: st?.executable_path ?? tool.executable,
+                              })
+                            }
+                            title={`Uninstall ${tool.name} from your computer`}
                             className="h-7 px-2 rounded-md text-[11px] text-muted hover:text-high hover:bg-white/[0.04] flex items-center gap-1 transition-colors duration-150"
                           >
                             <Trash2 className="w-3 h-3" />
-                            <span>Uninstall</span>
+                            <span>Remove</span>
                           </button>
                         )}
                       </div>
@@ -396,6 +422,65 @@ export function ToolManagerView() {
           onToggle={() => setManagerLogsOpen(!managerLogsOpen)}
           onClear={clearManagerLogs}
         />
+      )}
+
+      {/* Remove Single Tool Confirmation Modal */}
+      {removeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+          onClick={() => !removing && setRemoveTarget(null)}
+        >
+          <div
+            className="w-[440px] max-w-[92vw] bg-sidebar border border-border-strong rounded-lg shadow-modal overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-11 px-4 flex items-center justify-between border-b border-border">
+              <div className="flex items-center gap-2 text-[14px] font-semibold text-white">
+                <AlertTriangle className="w-4 h-4 text-high" />
+                <span>Remove {removeTarget.name}?</span>
+              </div>
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => setRemoveTarget(null)}
+                className="p-1 rounded-sm text-muted hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-[13px] text-muted leading-relaxed">
+                This will uninstall{" "}
+                <span className="text-white font-medium">
+                  {removeTarget.name}
+                </span>{" "}
+                ({removeTarget.source}) from your computer.
+              </p>
+              <div className="px-2.5 py-1.5 rounded-md bg-bg border border-border font-mono text-[11px] text-muted break-all">
+                {removeTarget.path}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={removing}
+                  onClick={() => setRemoveTarget(null)}
+                  className="h-8 px-3 rounded-md border border-border text-[12px] text-muted hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={removing}
+                  onClick={() => void handleConfirmRemove()}
+                  className="h-8 px-3 rounded-md bg-high hover:bg-high/90 disabled:opacity-50 text-[12px] font-medium text-white flex items-center gap-1.5"
+                >
+                  {removing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{removing ? "Removing..." : "Uninstall Tool"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Wipe Confirmation Modal */}
