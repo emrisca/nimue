@@ -3,7 +3,14 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { ToolDefinition, ToolTestResult } from "../types/tool";
+import type {
+  ToolDefinition,
+  ToolTestResult,
+  ToolUpdateStatus,
+  UpdaterCompleteEvent,
+  UpdaterOutputEvent,
+  UpdaterSettings,
+} from "../types/tool";
 import type {
   ScanCompleteEvent,
   ScanOutputEvent,
@@ -77,6 +84,47 @@ export async function clearScanHistory(): Promise<number> {
 
 export async function getAppDataPath(): Promise<string> {
   return invoke<string>("get_app_data_path");
+}
+
+export async function checkToolUpdates(
+  toolIds?: string[],
+  force?: boolean
+): Promise<ToolUpdateStatus[]> {
+  return invoke<ToolUpdateStatus[]>("check_tool_updates", {
+    toolIds: toolIds ?? null,
+    force: force ?? false,
+  });
+}
+
+export async function getCachedUpdateStatuses(): Promise<ToolUpdateStatus[]> {
+  return invoke<ToolUpdateStatus[]>("get_cached_update_statuses");
+}
+
+export async function runToolUpdate(toolId: string): Promise<ToolUpdateStatus> {
+  return invoke<ToolUpdateStatus>("run_tool_update", { toolId });
+}
+
+export async function getUpdaterSettings(): Promise<UpdaterSettings> {
+  return invoke<UpdaterSettings>("get_updater_settings");
+}
+
+export async function saveUpdaterSettings(
+  settings: UpdaterSettings
+): Promise<UpdaterSettings> {
+  return invoke<UpdaterSettings>("save_updater_settings", { settings });
+}
+
+export async function subscribeUpdaterEvents(handlers: {
+  onOutput: (event: UpdaterOutputEvent) => void;
+  onComplete: (event: UpdaterCompleteEvent) => void;
+}): Promise<UnlistenFn[]> {
+  if (!isTauriRuntime()) return [];
+  return Promise.all([
+    listen<UpdaterOutputEvent>("updater:output", (e) => handlers.onOutput(e.payload)),
+    listen<UpdaterCompleteEvent>("updater:complete", (e) =>
+      handlers.onComplete(e.payload)
+    ),
+  ]);
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

@@ -26,6 +26,25 @@ export interface FlagDefinition {
   max?: number | null;
 }
 
+export type TrackMode = "release" | "commit";
+
+export type UpdateStrategyKind =
+  | "pip_package"
+  | "pip_git"
+  | "git_pull"
+  | "custom_cmd";
+
+export interface ToolUpdaterConfig {
+  repo: string;
+  track_mode: TrackMode;
+  version_cmd?: string | null;
+  version_regex: string;
+  update_strategy: UpdateStrategyKind;
+  package_name?: string | null;
+  repo_dir?: string | null;
+  custom_cmd?: string | null;
+}
+
 export interface ToolDefinition {
   id: string;
   name: string;
@@ -44,11 +63,46 @@ export interface ToolDefinition {
   parser_type: ParserType;
   parser_pattern?: string | null;
   docs_url?: string | null;
+  updater?: ToolUpdaterConfig | null;
 }
 
 export interface ToolTestResult {
   success: boolean;
   command: string;
   output: string;
+  error?: string | null;
+}
+
+export interface ToolUpdateStatus {
+  tool_id: string;
+  local_version?: string | null;
+  remote_version?: string | null;
+  remote_url?: string | null;
+  published_at?: string | null;
+  update_available: boolean;
+  checked_at: string;
+  from_cache: boolean;
+  error?: string | null;
+}
+
+export interface UpdaterSettings {
+  github_token?: string | null;
+  check_on_startup: boolean;
+  last_startup_check?: string | null;
+}
+
+export interface UpdaterOutputEvent {
+  tool_id: string;
+  entry: {
+    timestamp: string;
+    stream: string;
+    line: string;
+  };
+}
+
+export interface UpdaterCompleteEvent {
+  tool_id: string;
+  success: boolean;
+  status: ToolUpdateStatus;
   error?: string | null;
 }

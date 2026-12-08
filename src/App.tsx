@@ -5,7 +5,7 @@ import { NewScanView } from "./components/scan/NewScanView";
 import { HistoryView } from "./components/history/HistoryView";
 import { SettingsView } from "./components/settings/SettingsView";
 import { useNimueStore } from "./store/useNimueStore";
-import { subscribeScanEvents } from "./lib/tauri";
+import { subscribeScanEvents, subscribeUpdaterEvents } from "./lib/tauri";
 
 export function App() {
   const {
@@ -18,6 +18,8 @@ export function App() {
     appendResult,
     handleStatusEvent,
     handleCompleteEvent,
+    appendUpdaterLog,
+    handleUpdaterComplete,
   } = useNimueStore();
 
   // Initialize state and subscribe to Tauri streaming events
@@ -27,17 +29,24 @@ export function App() {
     let active = true;
     let unlisteners: (() => void)[] = [];
 
-    void subscribeScanEvents({
-      onOutput: (ev) => appendLog(ev.scan_id, ev.entry),
-      onResult: (ev) => appendResult(ev.scan_id, ev.result),
-      onStatus: (ev) => handleStatusEvent(ev.scan_id, ev.status, ev.message),
-      onComplete: (ev) =>
-        handleCompleteEvent(ev.scan_id, ev.status, ev.duration_ms, ev.error),
-    }).then((fns) => {
+    void Promise.all([
+      subscribeScanEvents({
+        onOutput: (ev) => appendLog(ev.scan_id, ev.entry),
+        onResult: (ev) => appendResult(ev.scan_id, ev.result),
+        onStatus: (ev) => handleStatusEvent(ev.scan_id, ev.status, ev.message),
+        onComplete: (ev) =>
+          handleCompleteEvent(ev.scan_id, ev.status, ev.duration_ms, ev.error),
+      }),
+      subscribeUpdaterEvents({
+        onOutput: (ev) => appendUpdaterLog(ev.entry),
+        onComplete: (ev) => handleUpdaterComplete(ev.tool_id, ev.status),
+      }),
+    ]).then(([scanFns, updaterFns]) => {
+      const all = [...scanFns, ...updaterFns];
       if (active) {
-        unlisteners = fns;
+        unlisteners = all;
       } else {
-        fns.forEach((fn) => fn());
+        all.forEach((fn) => fn());
       }
     });
 
@@ -51,6 +60,8 @@ export function App() {
     appendResult,
     handleStatusEvent,
     handleCompleteEvent,
+    appendUpdaterLog,
+    handleUpdaterComplete,
   ]);
 
   // Global keyboard shortcuts (Linear-style)

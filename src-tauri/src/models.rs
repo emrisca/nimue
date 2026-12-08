@@ -55,6 +55,43 @@ pub enum ParserType {
     MaigretJson,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackMode {
+    Release,
+    Commit,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateStrategyKind {
+    PipPackage,
+    PipGit,
+    GitPull,
+    CustomCmd,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolUpdaterConfig {
+    pub repo: String,
+    pub track_mode: TrackMode,
+    #[serde(default)]
+    pub version_cmd: Option<String>,
+    #[serde(default = "default_version_regex")]
+    pub version_regex: String,
+    pub update_strategy: UpdateStrategyKind,
+    #[serde(default)]
+    pub package_name: Option<String>,
+    #[serde(default)]
+    pub repo_dir: Option<String>,
+    #[serde(default)]
+    pub custom_cmd: Option<String>,
+}
+
+fn default_version_regex() -> String {
+    r"(\d+\.\d+(?:\.\d+)*)".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
     pub id: String,
@@ -84,6 +121,8 @@ pub struct ToolDefinition {
     pub parser_pattern: Option<String>,
     #[serde(default)]
     pub docs_url: Option<String>,
+    #[serde(default)]
+    pub updater: Option<ToolUpdaterConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -207,5 +246,45 @@ pub struct ToolTestResult {
     pub success: bool,
     pub command: String,
     pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolUpdateStatus {
+    pub tool_id: String,
+    pub local_version: Option<String>,
+    pub remote_version: Option<String>,
+    pub remote_url: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    pub update_available: bool,
+    pub checked_at: String,
+    #[serde(default)]
+    pub from_cache: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UpdaterSettings {
+    #[serde(default)]
+    pub github_token: Option<String>,
+    #[serde(default)]
+    pub check_on_startup: bool,
+    #[serde(default)]
+    pub last_startup_check: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdaterOutputEvent {
+    pub tool_id: String,
+    pub entry: LogEntry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdaterCompleteEvent {
+    pub tool_id: String,
+    pub success: bool,
+    pub status: ToolUpdateStatus,
     pub error: Option<String>,
 }

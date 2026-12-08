@@ -1,4 +1,7 @@
-use crate::models::{FlagDefinition, FlagKind, InputType, ParserType, ResultView, ToolDefinition};
+use crate::models::{
+    FlagDefinition, FlagKind, InputType, ParserType, ResultView, ToolDefinition,
+    ToolUpdaterConfig, TrackMode, UpdateStrategyKind,
+};
 use serde_json::json;
 
 /// Returns the built-in default tool definitions.
@@ -85,6 +88,16 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::SherlockLine,
             parser_pattern: None,
             docs_url: Some("https://github.com/sherlock-project/sherlock".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "sherlock-project/sherlock".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::PipPackage,
+                package_name: Some("sherlock-project".to_string()),
+                repo_dir: None,
+                custom_cmd: None,
+            }),
         },
         ToolDefinition {
             id: "exiftool".to_string(),
@@ -131,6 +144,16 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::ExiftoolJson,
             parser_pattern: None,
             docs_url: Some("https://github.com/exiftool/exiftool".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "exiftool/exiftool".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::CustomCmd,
+                package_name: None,
+                repo_dir: None,
+                custom_cmd: Some("brew upgrade exiftool".to_string()),
+            }),
         },
         ToolDefinition {
             id: "theHarvester".to_string(),
@@ -203,6 +226,16 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::HarvesterJson,
             parser_pattern: None,
             docs_url: Some("https://github.com/laramies/theHarvester".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "laramies/theHarvester".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::PipPackage,
+                package_name: Some("theHarvester".to_string()),
+                repo_dir: None,
+                custom_cmd: None,
+            }),
         },
         ToolDefinition {
             id: "user-scanner".to_string(),
@@ -259,6 +292,16 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::UserScannerJson,
             parser_pattern: None,
             docs_url: Some("https://github.com/kaifcodec/user-scanner".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "kaifcodec/user-scanner".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::PipPackage,
+                package_name: Some("user-scanner".to_string()),
+                repo_dir: None,
+                custom_cmd: None,
+            }),
         },
         ToolDefinition {
             id: "maigret".to_string(),
@@ -358,6 +401,16 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::MaigretJson,
             parser_pattern: None,
             docs_url: Some("https://github.com/soxoj/maigret".to_string()),
+            updater: Some(ToolUpdaterConfig {
+                repo: "soxoj/maigret".to_string(),
+                track_mode: TrackMode::Release,
+                version_cmd: None,
+                version_regex: r"(\d+\.\d+(?:\.\d+)*)".to_string(),
+                update_strategy: UpdateStrategyKind::PipPackage,
+                package_name: Some("maigret".to_string()),
+                repo_dir: None,
+                custom_cmd: None,
+            }),
         },
     ]
 }

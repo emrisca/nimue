@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
   FolderOpen,
+  GitBranch,
+  KeyRound,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Terminal,
@@ -18,14 +25,23 @@ import type {
   ResultView,
   ToolDefinition,
   ToolTestResult,
+  ToolUpdaterConfig,
+  TrackMode,
+  UpdateStrategyKind,
 } from "../../types/tool";
-import { pickExecutableFile, testToolConnection } from "../../lib/tauri";
+import {
+  openExternalUrl,
+  pickExecutableFile,
+  testToolConnection,
+} from "../../lib/tauri";
+import { TerminalDrawer } from "../scan/TerminalDrawer";
 
 const TOOL_PRESETS: Record<string, ToolDefinition> = {
   holehe: {
     id: "holehe",
     name: "Holehe",
-    description: "Check if an email address is attached to accounts on 120+ sites.",
+    description:
+      "Check if an email address is attached to accounts on 120+ sites.",
     executable: "holehe",
     input_type: "text",
     result_view: "url_table",
@@ -48,7 +64,25 @@ const TOOL_PRESETS: Record<string, ToolDefinition> = {
     parser_type: "regex_line",
     parser_pattern: "^\\[\\+\\]\\s+(?P<site>\\S+)",
     docs_url: "https://github.com/megadose/holehe",
+    updater: {
+      repo: "megadose/holehe",
+      track_mode: "commit",
+      version_regex: "(\\d+\\.\\d+(?:\\.\\d+)*)",
+      update_strategy: "pip_package",
+      package_name: "holehe",
+    },
   },
+};
+
+const EMPTY_UPDATER: ToolUpdaterConfig = {
+  repo: "",
+  track_mode: "release",
+  version_cmd: null,
+  version_regex: "(\\d+\\.\\d+(?:\\.\\d+)*)",
+  update_strategy: "pip_package",
+  package_name: "",
+  repo_dir: "",
+  custom_cmd: "",
 };
 
 export function SettingsView() {
@@ -58,6 +92,18 @@ export function SettingsView() {
     saveToolConfig,
     removeToolConfig,
     resetToolConfigs,
+    updateStatuses,
+    updaterSettings,
+    checkingUpdates,
+    updatingToolIds,
+    updaterLogs,
+    updaterLogsOpen,
+    checkUpdates,
+    triggerToolUpdate,
+    triggerUpdateAll,
+    saveUpdaterSettings,
+    setUpdaterLogsOpen,
+    clearUpdaterLogs,
   } = useNimueStore();
 
   const [drafts, setDrafts] = useState<Record<string, ToolDefinition>>({});
@@ -66,7 +112,15 @@ export function SettingsView() {
     Record<string, ToolTestResult>
   >({});
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [expandedStrategyIds, setExpandedStrategyIds] = useState<
+    Record<string, boolean>
+  >({});
   const [addModalOpen, setAddModalOpen] = useState(false);
+
+  // GitHub updater settings local draft
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [checkOnStartupDraft, setCheckOnStartupDraft] = useState(false);
+  const [updaterSettingsSaved, setUpdaterSettingsSaved] = useState(false);
 
   // Add tool modal form state
   const [newId, setNewId] = useState("");
@@ -82,10 +136,29 @@ export function SettingsView() {
   useEffect(() => {
     const next: Record<string, ToolDefinition> = {};
     for (const t of tools) {
-      next[t.id] = { ...t };
+      next[t.id] = {
+        ...t,
+        updater: t.updater ? { ...t.updater } : null,
+      };
     }
     setDrafts(next);
   }, [tools]);
+
+  useEffect(() => {
+    setTokenDraft(updaterSettings.github_token ?? "");
+    setCheckOnStartupDraft(Boolean(updaterSettings.check_on_startup));
+  }, [updaterSettings]);
+
+  const outdatedCount = useMemo(
+    () =>
+      Object.values(updateStatuses).filter((st) => st.update_available).length,
+    [updateStatuses]
+  );
+
+  const anyUpdating = useMemo(
+    () => Object.values(updatingToolIds).some(Boolean),
+    [updatingToolIds]
+  );
 
   const handleFieldChange = (
     toolId: string,
@@ -95,6 +168,26 @@ export function SettingsView() {
       ...prev,
       [toolId]: { ...prev[toolId], ...patch },
     }));
+  };
+
+  const handleUpdaterFieldChange = (
+    toolId: string,
+    patch: Partial<ToolUpdaterConfig>
+  ) => {
+    setDrafts((prev) => {
+      const current = prev[toolId];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [toolId]: {
+          ...current,
+          updater: {
+            ...(current.updater ?? EMPTY_UPDATER),
+            ...patch,
+          },
+        },
+      };
+    });
   };
 
   const handlePickExecutable = async (toolId: string) => {
@@ -134,6 +227,17 @@ export function SettingsView() {
     }
   };
 
+  const handleSaveUpdaterSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveUpdaterSettings({
+      ...updaterSettings,
+      github_token: tokenDraft.trim() || null,
+      check_on_startup: checkOnStartupDraft,
+    });
+    setUpdaterSettingsSaved(true);
+    setTimeout(() => setUpdaterSettingsSaved(false), 1800);
+  };
+
   const handleAddPreset = async (presetKey: string) => {
     const preset = TOOL_PRESETS[presetKey];
     if (!preset) return;
@@ -143,7 +247,10 @@ export function SettingsView() {
 
   const handleAddCustomTool = async (e: React.FormEvent) => {
     e.preventDefault();
-    const id = newId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    const id = newId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "");
     if (!id || !newName.trim() || !newExe.trim()) return;
 
     await saveToolConfig({
@@ -153,9 +260,7 @@ export function SettingsView() {
       executable: newExe.trim(),
       input_type: newInputType,
       result_view: newResultView,
-      default_args: newDefaultArgs
-        .split(/\s+/)
-        .filter((s) => s.length > 0),
+      default_args: newDefaultArgs.split(/\s+/).filter((s) => s.length > 0),
       version_args: ["--version"],
       target_placeholder:
         newInputType === "file"
@@ -163,7 +268,8 @@ export function SettingsView() {
           : "Enter target identifier...",
       supported_flags: [],
       parser_type: newParser,
-      parser_pattern: newParser === "regex_line" ? newPattern.trim() || null : null,
+      parser_pattern:
+        newParser === "regex_line" ? newPattern.trim() || null : null,
     });
 
     setNewId("");
@@ -195,11 +301,39 @@ export function SettingsView() {
             data-tauri-drag-region
             className="text-[12px] text-muted truncate"
           >
-            Configure local executables, Python venvs, and verify CLI connections
+            Executables, GitHub update tracking, and local registry
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {outdatedCount > 1 && (
+            <button
+              type="button"
+              disabled={anyUpdating}
+              onClick={() => void triggerUpdateAll()}
+              className="h-7 px-2.5 rounded-md bg-urgent/20 border border-urgent/50 text-urgent hover:bg-urgent/30 disabled:opacity-50 text-[12px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5" />
+              <span>Update All ({outdatedCount})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={checkingUpdates}
+            onClick={() => void checkUpdates(true)}
+            className="h-7 px-2.5 rounded-md border border-border text-[12px] font-medium text-white hover:bg-white/[0.04] disabled:opacity-50 flex items-center gap-1.5 transition-colors duration-150"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-brand ${
+                checkingUpdates ? "animate-spin" : ""
+              }`}
+            />
+            <span>
+              {checkingUpdates ? "Checking..." : "Check for Updates"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
@@ -215,7 +349,7 @@ export function SettingsView() {
             className="h-7 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Defaults</span>
+            <span>Reset</span>
           </button>
         </div>
       </header>
@@ -226,15 +360,20 @@ export function SettingsView() {
           const draft = drafts[tool.id] ?? tool;
           const testRes = testResults[tool.id];
           const isTesting = testingId === tool.id;
+          const updateStatus = updateStatuses[tool.id];
+          const isUpdating = Boolean(updatingToolIds[tool.id]);
+          const strategyOpen = Boolean(expandedStrategyIds[tool.id]);
+          const updaterCfg = draft.updater ?? EMPTY_UPDATER;
 
           return (
             <section
               key={tool.id}
               className="p-4 rounded-md bg-sidebar border border-border space-y-3"
             >
+              {/* Header row */}
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="text-[15px] font-semibold text-white">
                       {tool.name}
                     </h2>
@@ -247,9 +386,6 @@ export function SettingsView() {
                     <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
                       view: {tool.result_view}
                     </span>
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-muted">
-                      parser: {tool.parser_type}
-                    </span>
                   </div>
                   <p className="text-[13px] text-muted mt-0.5">
                     {tool.description}
@@ -257,6 +393,22 @@ export function SettingsView() {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {updateStatus?.update_available && (
+                    <button
+                      type="button"
+                      disabled={isUpdating}
+                      onClick={() => void triggerToolUpdate(tool.id)}
+                      className="h-8 px-3 rounded-md bg-urgent/20 border border-urgent/50 text-urgent hover:bg-urgent/30 disabled:opacity-50 text-[12px] font-medium flex items-center gap-1.5 transition-colors duration-150"
+                    >
+                      {isUpdating ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ArrowUpCircle className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isUpdating ? "Updating..." : "Update"}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={isTesting}
@@ -268,7 +420,7 @@ export function SettingsView() {
                     ) : (
                       <Terminal className="w-3.5 h-3.5 text-brand" />
                     )}
-                    <span>Test Connection</span>
+                    <span>Test</span>
                   </button>
 
                   <button
@@ -293,57 +445,255 @@ export function SettingsView() {
                 </div>
               </div>
 
-              {/* Executable path */}
-              <div className="space-y-1">
-                <label className="block text-[12px] font-medium text-white">
-                  Executable Path or Command
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={draft.executable}
-                    onChange={(e) =>
-                      handleFieldChange(tool.id, { executable: e.target.value })
-                    }
-                    placeholder="sherlock | /path/to/venv/bin/sherlock | python3 -m sherlock"
-                    className="flex-1 h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[13px] text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handlePickExecutable(tool.id)}
-                    className="h-8 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    <span>Browse</span>
-                  </button>
+              {/* Version & GitHub Upstream Status Bar */}
+              <div className="px-3 py-2 rounded-md bg-bg border border-border flex items-center justify-between gap-3 flex-wrap text-[12px]">
+                <div className="flex items-center gap-4 flex-wrap">
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-muted">Installed:</span>
+                    <span className="font-mono text-white">
+                      {updateStatus?.local_version ?? "—"}
+                    </span>
+                  </span>
+
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-muted">Upstream:</span>
+                    {updateStatus?.remote_version ? (
+                      updateStatus.remote_url ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openExternalUrl(updateStatus.remote_url!)
+                          }
+                          className="font-mono text-brand hover:underline flex items-center gap-1"
+                        >
+                          <span>{updateStatus.remote_version}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      ) : (
+                        <span className="font-mono text-white">
+                          {updateStatus.remote_version}
+                        </span>
+                      )
+                    ) : (
+                      <span className="font-mono text-muted">not checked</span>
+                    )}
+                  </span>
+
+                  {updateStatus?.error && (
+                    <span className="text-[11px] text-high truncate max-w-[300px]">
+                      {updateStatus.error}
+                    </span>
+                  )}
                 </div>
-                <p className="text-[11px] text-muted">
-                  Supports a binary on PATH, an absolute venv binary path, or a
-                  module invocation like{" "}
-                  <code className="font-mono text-white/80">
-                    /path/to/venv/bin/python -m sherlock
-                  </code>
-                  .
-                </p>
+
+                <div className="flex items-center gap-2">
+                  <UpdateStatusBadge status={updateStatus} />
+                  {tool.updater && !updateStatus?.update_available && (
+                    <button
+                      type="button"
+                      disabled={isUpdating}
+                      onClick={() => void triggerToolUpdate(tool.id)}
+                      title="Force run configured update command"
+                      className="h-6 px-2 rounded-sm border border-border text-[11px] text-muted hover:text-white hover:bg-white/[0.04] disabled:opacity-50 transition-colors duration-150"
+                    >
+                      {isUpdating ? "Updating..." : "Force Update"}
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Default args */}
-              <div className="space-y-1">
-                <label className="block text-[12px] font-medium text-white">
-                  Default Arguments (space-separated)
-                </label>
-                <input
-                  type="text"
-                  value={draft.default_args.join(" ")}
-                  onChange={(e) =>
-                    handleFieldChange(tool.id, {
-                      default_args: e.target.value
-                        .split(/\s+/)
-                        .filter((s) => s.length > 0),
-                    })
+              {/* Executable path */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[12px] font-medium text-white">
+                    Executable Path or Command
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft.executable}
+                      onChange={(e) =>
+                        handleFieldChange(tool.id, {
+                          executable: e.target.value,
+                        })
+                      }
+                      placeholder="sherlock | /path/to/venv/bin/sherlock | python3 -m sherlock"
+                      className="flex-1 h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[13px] text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handlePickExecutable(tool.id)}
+                      className="h-8 px-2.5 rounded-md border border-border text-[12px] text-muted hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Browse</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-[12px] font-medium text-white">
+                    Default Arguments (space-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.default_args.join(" ")}
+                    onChange={(e) =>
+                      handleFieldChange(tool.id, {
+                        default_args: e.target.value
+                          .split(/\s+/)
+                          .filter((s) => s.length > 0),
+                      })
+                    }
+                    className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[13px] text-white outline-none focus:border-brand transition-colors duration-150"
+                  />
+                </div>
+              </div>
+
+              {/* Collapsible Update Strategy Editor */}
+              <div className="pt-1 border-t border-border/60">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedStrategyIds((prev) => ({
+                      ...prev,
+                      [tool.id]: !prev[tool.id],
+                    }))
                   }
-                  className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[13px] text-white outline-none focus:border-brand transition-colors duration-150"
-                />
+                  className="flex items-center gap-1.5 text-[12px] text-muted hover:text-white transition-colors duration-150"
+                >
+                  {strategyOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  <GitBranch className="w-3.5 h-3.5 text-brand" />
+                  <span>GitHub Tracking & Update Strategy</span>
+                  {updaterCfg.repo && (
+                    <span className="font-mono text-[11px] text-muted/80 ml-1">
+                      ({updaterCfg.repo} · {updaterCfg.update_strategy})
+                    </span>
+                  )}
+                </button>
+
+                {strategyOpen && (
+                  <div className="mt-2.5 p-3 rounded-md bg-bg border border-border grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-muted">
+                        GitHub Repo (owner/repo)
+                      </label>
+                      <input
+                        type="text"
+                        value={updaterCfg.repo}
+                        onChange={(e) =>
+                          handleUpdaterFieldChange(tool.id, {
+                            repo: e.target.value,
+                          })
+                        }
+                        placeholder="owner/repo"
+                        className="w-full h-8 px-2.5 rounded-md bg-sidebar border border-border font-mono text-[12px] text-white outline-none focus:border-brand"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-muted">
+                        Track Mode
+                      </label>
+                      <select
+                        value={updaterCfg.track_mode}
+                        onChange={(e) =>
+                          handleUpdaterFieldChange(tool.id, {
+                            track_mode: e.target.value as TrackMode,
+                          })
+                        }
+                        className="w-full h-8 px-2 rounded-md bg-sidebar border border-border text-[12px] text-white outline-none focus:border-brand"
+                      >
+                        <option value="release">Latest Release / Tag</option>
+                        <option value="commit">Latest Default Commit</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-muted">
+                        Update Strategy
+                      </label>
+                      <select
+                        value={updaterCfg.update_strategy}
+                        onChange={(e) =>
+                          handleUpdaterFieldChange(tool.id, {
+                            update_strategy: e.target
+                              .value as UpdateStrategyKind,
+                          })
+                        }
+                        className="w-full h-8 px-2 rounded-md bg-sidebar border border-border text-[12px] text-white outline-none focus:border-brand"
+                      >
+                        <option value="pip_package">
+                          pip / uv package upgrade
+                        </option>
+                        <option value="pip_git">pip install from Git</option>
+                        <option value="git_pull">git pull (local repo)</option>
+                        <option value="custom_cmd">Custom command</option>
+                      </select>
+                    </div>
+
+                    {updaterCfg.update_strategy === "pip_package" && (
+                      <div className="space-y-1 md:col-span-2">
+                        <label className="block text-[11px] font-medium text-muted">
+                          PyPI Package Name
+                        </label>
+                        <input
+                          type="text"
+                          value={updaterCfg.package_name ?? ""}
+                          onChange={(e) =>
+                            handleUpdaterFieldChange(tool.id, {
+                              package_name: e.target.value,
+                            })
+                          }
+                          placeholder="e.g. sherlock-project or maigret"
+                          className="w-full h-8 px-2.5 rounded-md bg-sidebar border border-border font-mono text-[12px] text-white outline-none focus:border-brand"
+                        />
+                      </div>
+                    )}
+
+                    {updaterCfg.update_strategy === "git_pull" && (
+                      <div className="space-y-1 md:col-span-2">
+                        <label className="block text-[11px] font-medium text-muted">
+                          Local Git Repository Directory
+                        </label>
+                        <input
+                          type="text"
+                          value={updaterCfg.repo_dir ?? ""}
+                          onChange={(e) =>
+                            handleUpdaterFieldChange(tool.id, {
+                              repo_dir: e.target.value,
+                            })
+                          }
+                          placeholder="/Users/you/tools/theHarvester"
+                          className="w-full h-8 px-2.5 rounded-md bg-sidebar border border-border font-mono text-[12px] text-white outline-none focus:border-brand"
+                        />
+                      </div>
+                    )}
+
+                    {updaterCfg.update_strategy === "custom_cmd" && (
+                      <div className="space-y-1 md:col-span-2">
+                        <label className="block text-[11px] font-medium text-muted">
+                          Custom Update Command
+                        </label>
+                        <input
+                          type="text"
+                          value={updaterCfg.custom_cmd ?? ""}
+                          onChange={(e) =>
+                            handleUpdaterFieldChange(tool.id, {
+                              custom_cmd: e.target.value,
+                            })
+                          }
+                          placeholder="brew upgrade exiftool"
+                          className="w-full h-8 px-2.5 rounded-md bg-sidebar border border-border font-mono text-[12px] text-white outline-none focus:border-brand"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Test connection output */}
@@ -381,18 +731,69 @@ export function SettingsView() {
           );
         })}
 
+        {/* GitHub API & Updater Settings */}
+        <section className="p-4 rounded-md bg-sidebar border border-border space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-brand" />
+              <h2 className="text-[14px] font-semibold text-white">
+                GitHub API & Update Preferences
+              </h2>
+            </div>
+            <span className="text-[11px] text-muted">
+              Cached 20 min · 60 req/hr unauthenticated, 5,000 req/hr with token
+            </span>
+          </div>
+
+          <form
+            onSubmit={handleSaveUpdaterSettings}
+            className="flex flex-col md:flex-row md:items-end gap-3"
+          >
+            <div className="flex-1 space-y-1">
+              <label className="block text-[12px] font-medium text-white">
+                GitHub Personal Access Token (optional, stored locally)
+              </label>
+              <input
+                type="password"
+                value={tokenDraft}
+                onChange={(e) => setTokenDraft(e.target.value)}
+                placeholder="ghp_... (read-only public repo access)"
+                className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[13px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
+              />
+            </div>
+
+            <label className="h-8 flex items-center gap-2 text-[12px] text-muted hover:text-white cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={checkOnStartupDraft}
+                onChange={(e) => setCheckOnStartupDraft(e.target.checked)}
+                className="accent-brand rounded-sm"
+              />
+              <span>Check on startup (once/day)</span>
+            </label>
+
+            <button
+              type="submit"
+              className="h-8 px-3 rounded-md bg-brand hover:bg-brand-hover text-[12px] font-medium text-white flex items-center gap-1.5 shrink-0 transition-colors duration-150"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{updaterSettingsSaved ? "Saved" : "Save"}</span>
+            </button>
+          </form>
+        </section>
+
         {/* Local Storage Info */}
         <section className="p-4 rounded-md bg-sidebar border border-border space-y-2">
           <h2 className="text-[14px] font-semibold text-white">
             Local Storage & Tool Registry
           </h2>
           <p className="text-[13px] text-muted">
-            Nimue stores scan history and custom tool definitions locally as
-            JSON. You can add tools above or edit{" "}
-            <code className="font-mono text-white/80">tools.json</code> directly
-            in your app data directory (see{" "}
-            <code className="font-mono text-white/80">docs/ADDING_TOOLS.md</code>
-            ).
+            Nimue stores scan history, updater cache, and custom tool
+            definitions locally as JSON. See{" "}
+            <code className="font-mono text-white/80">
+              docs/ADDING_TOOLS.md
+            </code>{" "}
+            for schema details.
           </p>
           {appDataPath && (
             <div className="px-2.5 py-1.5 rounded-md bg-bg border border-border font-mono text-[12px] text-muted break-all">
@@ -401,6 +802,16 @@ export function SettingsView() {
           )}
         </section>
       </div>
+
+      {/* Live Updater Logs Drawer */}
+      {(updaterLogs.length > 0 || updaterLogsOpen) && (
+        <TerminalDrawer
+          logs={updaterLogs}
+          open={updaterLogsOpen}
+          onToggle={() => setUpdaterLogsOpen(!updaterLogsOpen)}
+          onClear={clearUpdaterLogs}
+        />
+      )}
 
       {/* Add Tool Modal */}
       {addModalOpen && (
@@ -431,7 +842,7 @@ export function SettingsView() {
                 <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
                   Quick Presets
                 </span>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2">
                   {Object.entries(TOOL_PRESETS).map(([key, preset]) => (
                     <button
                       key={key}
@@ -454,7 +865,10 @@ export function SettingsView() {
                 <span className="text-[11px] font-medium uppercase tracking-wider text-muted">
                   Custom CLI Tool
                 </span>
-                <form onSubmit={handleAddCustomTool} className="mt-2 space-y-2.5">
+                <form
+                  onSubmit={handleAddCustomTool}
+                  className="mt-2 space-y-2.5"
+                >
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="text"
@@ -478,7 +892,7 @@ export function SettingsView() {
                     required
                     value={newExe}
                     onChange={(e) => setNewExe(e.target.value)}
-                    placeholder="Executable (e.g. maigret or python3 -m tool)"
+                    placeholder="Executable (e.g. tool or python3 -m tool)"
                     className="w-full h-8 px-2.5 rounded-md bg-bg border border-border font-mono text-[12px] text-white placeholder:text-muted/60 outline-none focus:border-brand"
                   />
                   <input
@@ -498,34 +912,58 @@ export function SettingsView() {
                   <div className="grid grid-cols-2 gap-2">
                     <select
                       value={newInputType}
-                      onChange={(e) => setNewInputType(e.target.value as InputType)}
+                      onChange={(e) =>
+                        setNewInputType(e.target.value as InputType)
+                      }
                       className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
                     >
-                      <option value="text">input: text (username/domain/email)</option>
+                      <option value="text">
+                        input: text (username/domain/email)
+                      </option>
                       <option value="file">input: file (drag & drop)</option>
                     </select>
                     <select
                       value={newResultView}
-                      onChange={(e) => setNewResultView(e.target.value as ResultView)}
+                      onChange={(e) =>
+                        setNewResultView(e.target.value as ResultView)
+                      }
                       className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
                     >
                       <option value="url_table">view: url_table</option>
-                      <option value="categorized_lists">view: categorized_lists</option>
-                      <option value="key_value_table">view: key_value_table</option>
+                      <option value="categorized_lists">
+                        view: categorized_lists
+                      </option>
+                      <option value="key_value_table">
+                        view: key_value_table
+                      </option>
                     </select>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <select
                       value={newParser}
-                      onChange={(e) => setNewParser(e.target.value as ParserType)}
+                      onChange={(e) =>
+                        setNewParser(e.target.value as ParserType)
+                      }
                       className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
                     >
-                      <option value="sherlock_line">sherlock_line ([+] Site: URL)</option>
-                      <option value="maigret_json">maigret_json (Maigret --json simple)</option>
-                      <option value="exiftool_json">exiftool_json (ExifTool -j -G)</option>
-                      <option value="harvester_json">harvester_json (theHarvester JSON)</option>
-                      <option value="user_scanner_json">user_scanner_json (User Scanner JSON)</option>
-                      <option value="regex_line">regex_line (custom regex)</option>
+                      <option value="sherlock_line">
+                        sherlock_line ([+] Site: URL)
+                      </option>
+                      <option value="maigret_json">
+                        maigret_json (Maigret --json simple)
+                      </option>
+                      <option value="exiftool_json">
+                        exiftool_json (ExifTool -j -G)
+                      </option>
+                      <option value="harvester_json">
+                        harvester_json (theHarvester JSON)
+                      </option>
+                      <option value="user_scanner_json">
+                        user_scanner_json (User Scanner JSON)
+                      </option>
+                      <option value="regex_line">
+                        regex_line (custom regex)
+                      </option>
                       <option value="json_lines">json_lines</option>
                       <option value="csv_line">csv_line</option>
                     </select>
@@ -561,5 +999,43 @@ export function SettingsView() {
         </div>
       )}
     </div>
+  );
+}
+
+function UpdateStatusBadge({
+  status,
+}: {
+  status?: {
+    local_version?: string | null;
+    remote_version?: string | null;
+    update_available: boolean;
+    error?: string | null;
+  };
+}) {
+  if (!status) {
+    return (
+      <span className="px-1.5 py-0.5 rounded-sm bg-white/[0.05] text-[11px] text-muted">
+        Unchecked
+      </span>
+    );
+  }
+  if (status.update_available) {
+    return (
+      <span className="px-1.5 py-0.5 rounded-sm bg-urgent/15 text-urgent text-[11px] font-medium">
+        Update available
+      </span>
+    );
+  }
+  if (status.local_version && status.remote_version) {
+    return (
+      <span className="px-1.5 py-0.5 rounded-sm bg-brand/15 text-brand text-[11px] font-medium">
+        Up to date
+      </span>
+    );
+  }
+  return (
+    <span className="px-1.5 py-0.5 rounded-sm bg-canceled/30 text-muted text-[11px]">
+      {status.local_version ? "Unknown upstream" : "Not installed"}
+    </span>
   );
 }

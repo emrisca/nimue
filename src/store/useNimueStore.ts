@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import type { ResultView, ToolDefinition } from "../types/tool";
+import type {
+  ResultView,
+  ToolDefinition,
+  ToolUpdateStatus,
+  UpdaterSettings,
+} from "../types/tool";
 import type { LogEntry, ScanRecord, ScanResult, ScanStatus, ScanSummary } from "../types/scan";
 import * as tauri from "../lib/tauri";
 
@@ -93,6 +98,14 @@ interface NimueState {
   selectedHistoryRecord: ScanRecord | null;
   historyLoading: boolean;
 
+  // Updater state
+  updateStatuses: Record<string, ToolUpdateStatus>;
+  updaterSettings: UpdaterSettings;
+  checkingUpdates: boolean;
+  updatingToolIds: Record<string, boolean>;
+  updaterLogs: LogEntry[];
+  updaterLogsOpen: boolean;
+
   // Actions
   setActiveView: (view: NavView) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -112,6 +125,16 @@ interface NimueState {
   saveToolConfig: (tool: ToolDefinition) => Promise<void>;
   removeToolConfig: (toolId: string) => Promise<void>;
   resetToolConfigs: () => Promise<void>;
+
+  // Updater actions
+  checkUpdates: (force?: boolean, toolIds?: string[]) => Promise<void>;
+  triggerToolUpdate: (toolId: string) => Promise<void>;
+  triggerUpdateAll: () => Promise<void>;
+  saveUpdaterSettings: (settings: UpdaterSettings) => Promise<void>;
+  setUpdaterLogsOpen: (open: boolean) => void;
+  clearUpdaterLogs: () => void;
+  appendUpdaterLog: (entry: LogEntry) => void;
+  handleUpdaterComplete: (toolId: string, status: ToolUpdateStatus) => void;
 
   startScan: (toolId: string, target: string, args: string[]) => Promise<void>;
   stopScan: () => Promise<void>;
@@ -154,6 +177,13 @@ export const useNimueStore = create<NimueState>((set, get) => ({
   selectedHistoryRecord: null,
   historyLoading: false,
 
+  updateStatuses: {},
+  updaterSettings: { github_token: null, check_on_startup: false, last_startup_check: null },
+  checkingUpdates: false,
+  updatingToolIds: {},
+  updaterLogs: [],
+  updaterLogsOpen: false,
+
   setActiveView: (view) => set({ activeView: view }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setTerminalOpen: (open) => set({ terminalOpen: open }),
@@ -173,17 +203,41 @@ export const useNimueStore = create<NimueState>((set, get) => ({
       return;
     }
     try {
-      const [tools, history, dataPath] = await Promise.all([
-        tauri.listTools(),
-        tauri.listScanHistory(),
-        tauri.getAppDataPath(),
-      ]);
+      const [tools, history, dataPath, cachedStatuses, updaterSettings] =
+        await Promise.all([
+          tauri.listTools(),
+          tauri.listScanHistory(),
+          tauri.getAppDataPath(),
+          tauri.getCachedUpdateStatuses(),
+          tauri.getUpdaterSettings(),
+        ]);
+      const statusMap: Record<string, ToolUpdateStatus> = {};
+      for (const st of cachedStatuses) {
+        statusMap[st.tool_id] = st;
+      }
       set({
         tools: tools.length > 0 ? tools : [FALLBACK_SHERLOCK],
         selectedToolId: tools[0]?.id ?? "sherlock",
         history,
         appDataPath: dataPath,
+        updateStatuses: statusMap,
+        updaterSettings,
       });
+
+      // Optional throttled startup update check (at most once per 24h)
+      if (updaterSettings.check_on_startup) {
+        const last = updaterSettings.last_startup_check
+          ? new Date(updaterSettings.last_startup_check).getTime()
+          : 0;
+        const oneDayMs = 24 * 60 * 60 * 1000;
+        if (Date.now() - last > oneDayMs) {
+          void get().checkUpdates(false);
+          void tauri.saveUpdaterSettings({
+            ...updaterSettings,
+            last_startup_check: new Date().toISOString(),
+          });
+        }
+      }
     } catch (err) {
       console.error("Failed to initialize Nimue state:", err);
     }
@@ -276,6 +330,79 @@ export const useNimueStore = create<NimueState>((set, get) => ({
     const defaults = await tauri.resetTools();
     set({ tools: defaults, selectedToolId: defaults[0]?.id ?? "sherlock" });
   },
+
+  checkUpdates: async (force = false, toolIds) => {
+    if (!tauri.isTauriRuntime()) return;
+    set({ checkingUpdates: true });
+    try {
+      const statuses = await tauri.checkToolUpdates(toolIds, force);
+      set((s) => {
+        const next = { ...s.updateStatuses };
+        for (const st of statuses) {
+          next[st.tool_id] = st;
+        }
+        return { updateStatuses: next, checkingUpdates: false };
+      });
+    } catch (err) {
+      console.error("Failed to check tool updates:", err);
+      set({ checkingUpdates: false });
+    }
+  },
+
+  triggerToolUpdate: async (toolId) => {
+    if (!tauri.isTauriRuntime()) return;
+    set((s) => ({
+      updatingToolIds: { ...s.updatingToolIds, [toolId]: true },
+      updaterLogsOpen: true,
+    }));
+    try {
+      const status = await tauri.runToolUpdate(toolId);
+      set((s) => ({
+        updateStatuses: { ...s.updateStatuses, [toolId]: status },
+        updatingToolIds: { ...s.updatingToolIds, [toolId]: false },
+      }));
+    } catch (err) {
+      set((s) => ({
+        updatingToolIds: { ...s.updatingToolIds, [toolId]: false },
+        updaterLogs: [
+          ...s.updaterLogs,
+          {
+            timestamp: new Date().toISOString(),
+            stream: "stderr",
+            line: `[${toolId}] ${String(err)}`,
+          },
+        ],
+      }));
+    }
+  },
+
+  triggerUpdateAll: async () => {
+    const outdated = Object.values(get().updateStatuses)
+      .filter((st) => st.update_available)
+      .map((st) => st.tool_id);
+    for (const id of outdated) {
+      await get().triggerToolUpdate(id);
+    }
+  },
+
+  saveUpdaterSettings: async (settings) => {
+    if (!tauri.isTauriRuntime()) {
+      set({ updaterSettings: settings });
+      return;
+    }
+    const saved = await tauri.saveUpdaterSettings(settings);
+    set({ updaterSettings: saved });
+  },
+
+  setUpdaterLogsOpen: (open) => set({ updaterLogsOpen: open }),
+  clearUpdaterLogs: () => set({ updaterLogs: [] }),
+  appendUpdaterLog: (entry) =>
+    set((s) => ({ updaterLogs: [...s.updaterLogs, entry] })),
+  handleUpdaterComplete: (toolId, status) =>
+    set((s) => ({
+      updateStatuses: { ...s.updateStatuses, [toolId]: status },
+      updatingToolIds: { ...s.updatingToolIds, [toolId]: false },
+    })),
 
   startScan: async (toolId, target, args) => {
     const tool = get().tools.find((t) => t.id === toolId);

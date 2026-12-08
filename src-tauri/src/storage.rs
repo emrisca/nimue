@@ -1,14 +1,15 @@
-use crate::models::{ScanRecord, ScanSummary, ToolDefinition};
+use crate::models::{ScanRecord, ScanSummary, ToolDefinition, ToolUpdateStatus, UpdaterSettings};
 use crate::registry::default_tools;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-/// Bump whenever built-in tool defaults (flags, default_args, parser) change
+/// Bump whenever built-in tool defaults (flags, default_args, parser, updater) change
 /// so existing `tools.json` files reconcile automatically while preserving
 /// user-configured executable paths and custom tools.
-const TOOLS_SCHEMA_VERSION: u32 = 4;
+const TOOLS_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ToolsConfigFile {
@@ -184,6 +185,54 @@ pub fn clear_all_scans(app: &AppHandle) -> Result<usize, String> {
 
 pub fn get_data_directory(app: &AppHandle) -> Result<String, String> {
     Ok(app_data_root(app)?.to_string_lossy().to_string())
+}
+
+fn updater_settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_root(app)?.join("updater_settings.json"))
+}
+
+fn update_cache_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_root(app)?.join("update_cache.json"))
+}
+
+pub fn load_updater_settings(app: &AppHandle) -> Result<UpdaterSettings, String> {
+    let path = updater_settings_file(app)?;
+    if !path.exists() {
+        return Ok(UpdaterSettings::default());
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read updater_settings.json: {e}"))?;
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
+pub fn save_updater_settings(app: &AppHandle, settings: &UpdaterSettings) -> Result<(), String> {
+    let path = updater_settings_file(app)?;
+    let serialized = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Failed to serialize updater settings: {e}"))?;
+    fs::write(&path, serialized)
+        .map_err(|e| format!("Failed to write updater_settings.json: {e}"))?;
+    Ok(())
+}
+
+pub fn load_update_cache(app: &AppHandle) -> HashMap<String, ToolUpdateStatus> {
+    let Ok(path) = update_cache_file(app) else {
+        return HashMap::new();
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_update_cache(
+    app: &AppHandle,
+    cache: &HashMap<String, ToolUpdateStatus>,
+) -> Result<(), String> {
+    let path = update_cache_file(app)?;
+    let serialized = serde_json::to_string_pretty(cache)
+        .map_err(|e| format!("Failed to serialize update cache: {e}"))?;
+    fs::write(&path, serialized).map_err(|e| format!("Failed to write update_cache.json: {e}"))?;
+    Ok(())
 }
 
 fn sanitize_id(id: &str) -> Result<String, String> {

@@ -3,10 +3,12 @@ mod parser;
 mod registry;
 mod runner;
 mod storage;
+mod updater;
 
-use models::{ScanRecord, ScanSummary, ToolDefinition};
+use models::{ScanRecord, ScanSummary, ToolDefinition, UpdaterSettings};
 use runner::{cancel_scan, run_tool_scan, test_tool_connection, RunnerState};
 use tauri::{AppHandle, Manager, RunEvent};
+use updater::{check_tool_updates, get_cached_update_statuses, run_tool_update};
 
 #[tauri::command]
 fn list_tools(app: AppHandle) -> Result<Vec<ToolDefinition>, String> {
@@ -68,6 +70,17 @@ fn get_app_data_path(app: AppHandle) -> Result<String, String> {
     storage::get_data_directory(&app)
 }
 
+#[tauri::command]
+fn get_updater_settings(app: AppHandle) -> Result<UpdaterSettings, String> {
+    storage::load_updater_settings(&app)
+}
+
+#[tauri::command]
+fn save_updater_settings(app: AppHandle, settings: UpdaterSettings) -> Result<UpdaterSettings, String> {
+    storage::save_updater_settings(&app, &settings)?;
+    Ok(settings)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Clean any orphaned temp scan directories from a previous crash
@@ -91,6 +104,11 @@ pub fn run() {
             delete_scan_record,
             clear_scan_history,
             get_app_data_path,
+            check_tool_updates,
+            get_cached_update_statuses,
+            run_tool_update,
+            get_updater_settings,
+            save_updater_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nimue");
