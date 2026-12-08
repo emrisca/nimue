@@ -22,51 +22,6 @@ import type {
 import { pickExecutableFile, testToolConnection } from "../../lib/tauri";
 
 const TOOL_PRESETS: Record<string, ToolDefinition> = {
-  maigret: {
-    id: "maigret",
-    name: "Maigret",
-    description: "Collect a dossier on a person by username across 3000+ sites.",
-    executable: "maigret",
-    input_type: "text",
-    result_view: "url_table",
-    default_args: ["--no-progressbar"],
-    version_args: ["--version"],
-    target_placeholder: "Enter username (e.g. johndoe)",
-    supported_flags: [
-      {
-        id: "timeout",
-        label: "Timeout (s)",
-        flag: "--timeout",
-        kind: "number",
-        description: "Time in seconds to wait for response.",
-        default_value: 10,
-        placeholder: "10",
-        min: 1,
-        max: 120,
-      },
-      {
-        id: "top_sites",
-        label: "Top Sites Limit",
-        flag: "--top-sites",
-        kind: "number",
-        description: "Count of top sites to check.",
-        default_value: 500,
-        placeholder: "500",
-        min: 10,
-        max: 3000,
-      },
-      {
-        id: "all_sites",
-        label: "Check All Sites",
-        flag: "-a",
-        kind: "boolean",
-        description: "Use all sites for scan.",
-        default_value: false,
-      },
-    ],
-    parser_type: "sherlock_line",
-    docs_url: "https://github.com/soxoj/maigret",
-  },
   holehe: {
     id: "holehe",
     name: "Holehe",
@@ -566,6 +521,7 @@ export function SettingsView() {
                       className="h-8 px-2 rounded-md bg-bg border border-border text-[12px] text-white outline-none focus:border-brand"
                     >
                       <option value="sherlock_line">sherlock_line ([+] Site: URL)</option>
+                      <option value="maigret_json">maigret_json (Maigret --json simple)</option>
                       <option value="exiftool_json">exiftool_json (ExifTool -j -G)</option>
                       <option value="harvester_json">harvester_json (theHarvester JSON)</option>
                       <option value="user_scanner_json">user_scanner_json (User Scanner JSON)</option>

@@ -18,6 +18,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             target_flag: None,
             output_file_flag: None,
             output_file_name: None,
+            output_dir_flag: None,
             default_args: vec!["--print-found".to_string(), "--no-color".to_string()],
             version_args: vec!["--version".to_string()],
             target_placeholder: "Enter username (e.g. johndoe)".to_string(),
@@ -97,6 +98,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             target_flag: None,
             output_file_flag: None,
             output_file_name: None,
+            output_dir_flag: None,
             default_args: vec!["-j".to_string(), "-G".to_string()],
             version_args: vec!["-ver".to_string()],
             target_placeholder: "Drop file(s) here or click Browse File".to_string(),
@@ -142,6 +144,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             target_flag: Some("-d".to_string()),
             output_file_flag: Some("-f".to_string()),
             output_file_name: Some("harvester_report".to_string()),
+            output_dir_flag: None,
             default_args: vec![],
             version_args: vec!["--help".to_string()],
             target_placeholder: "Enter target domain (e.g. example.com)".to_string(),
@@ -213,6 +216,7 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             target_flag: Some("-e".to_string()),
             output_file_flag: Some("-o".to_string()),
             output_file_name: Some("user_scanner_report.json".to_string()),
+            output_dir_flag: None,
             default_args: vec!["-f".to_string(), "json".to_string()],
             version_args: vec!["--help".to_string()],
             target_placeholder: "Enter email address (e.g. target@example.com)".to_string(),
@@ -255,6 +259,105 @@ pub fn default_tools() -> Vec<ToolDefinition> {
             parser_type: ParserType::UserScannerJson,
             parser_pattern: None,
             docs_url: Some("https://github.com/kaifcodec/user-scanner".to_string()),
+        },
+        ToolDefinition {
+            id: "maigret".to_string(),
+            name: "Maigret".to_string(),
+            description:
+                "Deep username OSINT across 2,500+ sites with profile metadata extraction and recursive search."
+                    .to_string(),
+            executable: "maigret".to_string(),
+            input_type: InputType::Text,
+            result_view: ResultView::UrlTable,
+            target_flag: None,
+            output_file_flag: None,
+            output_file_name: None,
+            output_dir_flag: Some("--folderoutput".to_string()),
+            default_args: vec![
+                "--no-color".to_string(),
+                "--no-progressbar".to_string(),
+                "--no-autoupdate".to_string(),
+                "--json".to_string(),
+                "simple".to_string(),
+            ],
+            version_args: vec!["--version".to_string()],
+            target_placeholder: "Enter username (e.g. octocat)".to_string(),
+            supported_flags: vec![
+                FlagDefinition {
+                    id: "top_sites".to_string(),
+                    label: "Top Sites Limit".to_string(),
+                    flag: "--top-sites".to_string(),
+                    kind: FlagKind::Number,
+                    description: "Count of top sites ranked by popularity (default 500)."
+                        .to_string(),
+                    default_value: Some(json!(500)),
+                    placeholder: Some("500".to_string()),
+                    min: Some(10.0),
+                    max: Some(16000.0),
+                },
+                FlagDefinition {
+                    id: "all_sites".to_string(),
+                    label: "All Sites".to_string(),
+                    flag: "-a".to_string(),
+                    kind: FlagKind::Boolean,
+                    description: "Search all sites in the Maigret database (overrides Top Sites)."
+                        .to_string(),
+                    default_value: Some(json!(false)),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                },
+                FlagDefinition {
+                    id: "tags".to_string(),
+                    label: "Tags Filter".to_string(),
+                    flag: "--tags".to_string(),
+                    kind: FlagKind::String,
+                    description: "Comma-separated site tags (e.g. coding,gaming,photo,us)."
+                        .to_string(),
+                    default_value: Some(json!("")),
+                    placeholder: Some("coding,gaming,photo,us".to_string()),
+                    min: None,
+                    max: None,
+                },
+                FlagDefinition {
+                    id: "timeout".to_string(),
+                    label: "Timeout (s)".to_string(),
+                    flag: "--timeout".to_string(),
+                    kind: FlagKind::Number,
+                    description: "Time in seconds to wait for response per site.".to_string(),
+                    default_value: Some(json!(10)),
+                    placeholder: Some("10".to_string()),
+                    min: Some(1.0),
+                    max: Some(120.0),
+                },
+                FlagDefinition {
+                    id: "no_recursion".to_string(),
+                    label: "Disable Recursion".to_string(),
+                    flag: "--no-recursion".to_string(),
+                    kind: FlagKind::Boolean,
+                    description: "Prevent automatically scanning newly discovered usernames."
+                        .to_string(),
+                    default_value: Some(json!(false)),
+                    placeholder: None,
+                    min: None,
+                    max: None,
+                },
+                FlagDefinition {
+                    id: "proxy".to_string(),
+                    label: "Proxy URL".to_string(),
+                    flag: "--proxy".to_string(),
+                    kind: FlagKind::String,
+                    description: "Route requests over a proxy (e.g. socks5://127.0.0.1:1080)."
+                        .to_string(),
+                    default_value: Some(json!("")),
+                    placeholder: Some("socks5://127.0.0.1:1080".to_string()),
+                    min: None,
+                    max: None,
+                },
+            ],
+            parser_type: ParserType::MaigretJson,
+            parser_pattern: None,
+            docs_url: Some("https://github.com/soxoj/maigret".to_string()),
         },
     ]
 }
@@ -337,5 +440,6 @@ mod tests {
         assert!(ids.contains(&"exiftool"));
         assert!(ids.contains(&"theHarvester"));
         assert!(ids.contains(&"user-scanner"));
+        assert!(ids.contains(&"maigret"));
     }
 }

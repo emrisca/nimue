@@ -39,7 +39,10 @@ pub fn parse_output_line(
         ParserType::JsonLines => parse_json_line(trimmed),
         ParserType::CsvLine => parse_csv_line(trimmed),
         // Batch / structured JSON parsers run once the tool completes
-        ParserType::ExiftoolJson | ParserType::HarvesterJson | ParserType::UserScannerJson => None,
+        ParserType::ExiftoolJson
+        | ParserType::HarvesterJson
+        | ParserType::UserScannerJson
+        | ParserType::MaigretJson => None,
     }
 }
 
@@ -94,6 +97,7 @@ pub fn parse_exiftool_json(raw: &str) -> Vec<ScanResult> {
                 url: value_str,
                 status: "Metadata".to_string(),
                 category: Some(group),
+                tags: Vec::new(),
                 metadata: if multiple { source_file.clone() } else { None },
             });
         }
@@ -138,6 +142,7 @@ pub fn parse_harvester_json(raw: &str) -> Vec<ScanResult> {
                     url: text,
                     status: "Found".to_string(),
                     category: Some(key.to_string()),
+                    tags: Vec::new(),
                     metadata: None,
                 });
             }
@@ -248,8 +253,176 @@ fn user_scanner_obj_to_result(val: &serde_json::Value) -> Option<ScanResult> {
         url,
         status,
         category,
+        tags: Vec::new(),
         metadata: None,
     })
+}
+
+/// Parses Maigret's `--json simple` report (`report_<username>_simple.json`).
+/// Extracts site name, profile URL, status, tags, rich `ids` metadata,
+/// external links, and any alternate discovered usernames for recursive search.
+pub fn parse_maigret_json(raw: &str, queried_username: &str) -> Vec<ScanResult> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let Some(map) = val.as_object() else {
+        return Vec::new();
+    };
+
+    let queried_lower = queried_username.trim().to_lowercase();
+    let mut ranked: Vec<(u64, ScanResult)> = Vec::new();
+
+    for (site_key, entry) in map {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+
+        let status_obj = obj.get("status").and_then(|v| v.as_object());
+        let site_name = status_obj
+            .and_then(|s| s.get("site_name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(site_key)
+            .trim()
+            .to_string();
+
+        let url = status_obj
+            .and_then(|s| s.get("url"))
+            .and_then(|v| v.as_str())
+            .or_else(|| obj.get("url_user").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let status_str = status_obj
+            .and_then(|s| s.get("status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Claimed")
+            .trim()
+            .to_string();
+
+        // Collect tags from `status.tags` or `site.tags`
+        let mut tags: Vec<String> = status_obj
+            .and_then(|s| s.get("tags"))
+            .and_then(|v| v.as_array())
+            .or_else(|| {
+                obj.get("site")
+                    .and_then(|s| s.get("tags"))
+                    .and_then(|v| v.as_array())
+            })
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        tags.sort();
+        tags.dedup();
+
+        let primary_category = tags.first().cloned();
+
+        // Extract `status.ids` key-value metadata
+        let mut ids_map = serde_json::Map::new();
+        if let Some(ids_obj) = status_obj
+            .and_then(|s| s.get("ids"))
+            .and_then(|v| v.as_object())
+        {
+            for (k, v) in ids_obj {
+                if k == "_extractor" {
+                    continue;
+                }
+                let text = match v {
+                    serde_json::Value::String(s) => s.trim().to_string(),
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    serde_json::Value::Array(arr) => arr
+                        .iter()
+                        .map(|el| match el {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    serde_json::Value::Null => continue,
+                    other => other.to_string(),
+                };
+                if !text.is_empty() {
+                    ids_map.insert(k.clone(), serde_json::Value::String(text));
+                }
+            }
+        }
+
+        // Extract `ids_links`
+        let links: Vec<String> = obj
+            .get("ids_links")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // Extract alternate discovered usernames from `ids_usernames` (plus `ids.username`)
+        let mut discovered_usernames: Vec<String> = Vec::new();
+        if let Some(u_map) = obj.get("ids_usernames").and_then(|v| v.as_object()) {
+            for (uname, _) in u_map {
+                let trimmed = uname.trim();
+                if !trimmed.is_empty() && trimmed.to_lowercase() != queried_lower {
+                    discovered_usernames.push(trimmed.to_string());
+                }
+            }
+        }
+        if let Some(id_uname) = ids_map.get("username").and_then(|v| v.as_str()) {
+            let trimmed = id_uname.trim();
+            if !trimmed.is_empty()
+                && trimmed.to_lowercase() != queried_lower
+                && !discovered_usernames.iter().any(|u| u.eq_ignore_ascii_case(trimmed))
+            {
+                discovered_usernames.push(trimmed.to_string());
+            }
+        }
+        discovered_usernames.sort();
+        discovered_usernames.dedup();
+
+        let http_status = obj.get("http_status").and_then(|v| v.as_i64());
+        let rank = obj.get("rank").and_then(|v| v.as_u64()).unwrap_or(u64::MAX);
+
+        let metadata_json = if !ids_map.is_empty()
+            || !links.is_empty()
+            || !discovered_usernames.is_empty()
+        {
+            Some(
+                serde_json::json!({
+                    "ids": ids_map,
+                    "links": links,
+                    "discovered_usernames": discovered_usernames,
+                    "http_status": http_status,
+                    "rank": if rank == u64::MAX { None } else { Some(rank) },
+                })
+                .to_string(),
+            )
+        } else {
+            None
+        };
+
+        ranked.push((
+            rank,
+            ScanResult {
+                id: Uuid::new_v4().to_string(),
+                site: site_name,
+                url,
+                status: status_str,
+                category: primary_category,
+                tags,
+                metadata: metadata_json,
+            },
+        ));
+    }
+
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, res)| res).collect()
 }
 
 fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
@@ -262,6 +435,7 @@ fn parse_sherlock_line(line: &str) -> Option<ScanResult> {
         url,
         status: "Found".to_string(),
         category: None,
+        tags: Vec::new(),
         metadata: None,
     })
 }
@@ -292,6 +466,7 @@ fn parse_regex_line(pattern: Option<&str>, line: &str) -> Option<ScanResult> {
         url,
         status,
         category: None,
+        tags: Vec::new(),
         metadata: None,
     })
 }
@@ -325,6 +500,7 @@ fn parse_json_line(line: &str) -> Option<ScanResult> {
         url,
         status,
         category,
+        tags: Vec::new(),
         metadata: None,
     })
 }
@@ -344,6 +520,7 @@ fn parse_csv_line(line: &str) -> Option<ScanResult> {
                     url,
                     status: "Found".to_string(),
                     category: None,
+                    tags: Vec::new(),
                     metadata: None,
                 });
             }
@@ -496,5 +673,44 @@ mod tests {
         assert_eq!(rows[0].category.as_deref(), Some("Developer"));
         assert_eq!(rows[0].status, "Registered");
         assert_eq!(rows[1].status, "Not Registered");
+    }
+
+    #[test]
+    fn parses_maigret_simple_json_with_metadata_and_discovered_usernames() {
+        let json = r#"{
+            "GitHub": {
+                "username": "octocat",
+                "url_user": "https://github.com/octocat",
+                "ids_usernames": {"octocat_alt": "username", "octocat": "username"},
+                "ids_links": ["https://github.blog"],
+                "status": {
+                    "username": "octocat",
+                    "site_name": "GitHub",
+                    "url": "https://github.com/octocat",
+                    "status": "Claimed",
+                    "ids": {
+                        "uid": "583231",
+                        "fullname": "The Octocat",
+                        "location": "San Francisco",
+                        "follower_count": "25573",
+                        "_extractor": "GitHub"
+                    },
+                    "tags": ["coding", "business"]
+                },
+                "http_status": 200,
+                "rank": 10
+            }
+        }"#;
+        let rows = parse_maigret_json(json, "octocat");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].site, "GitHub");
+        assert_eq!(rows[0].url, "https://github.com/octocat");
+        assert_eq!(rows[0].status, "Claimed");
+        assert_eq!(rows[0].tags, vec!["business", "coding"]);
+        let meta: serde_json::Value =
+            serde_json::from_str(rows[0].metadata.as_deref().unwrap()).unwrap();
+        assert_eq!(meta["ids"]["fullname"], "The Octocat");
+        assert!(meta["ids"].get("_extractor").is_none());
+        assert_eq!(meta["discovered_usernames"][0], "octocat_alt");
     }
 }

@@ -52,6 +52,7 @@ pub enum ParserType {
     ExiftoolJson,
     HarvesterJson,
     UserScannerJson,
+    MaigretJson,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +71,8 @@ pub struct ToolDefinition {
     pub output_file_flag: Option<String>,
     #[serde(default)]
     pub output_file_name: Option<String>,
+    #[serde(default)]
+    pub output_dir_flag: Option<String>,
     #[serde(default)]
     pub default_args: Vec<String>,
     #[serde(default)]
@@ -100,6 +103,8 @@ pub struct ScanResult {
     pub status: String,
     #[serde(default)]
     pub category: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub metadata: Option<String>,
 }

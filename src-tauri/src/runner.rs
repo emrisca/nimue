@@ -3,7 +3,8 @@ use crate::models::{
     ScanResultEvent, ScanStatus, ScanStatusEvent, ToolTestResult,
 };
 use crate::parser::{
-    parse_exiftool_json, parse_harvester_json, parse_output_line, parse_user_scanner_json,
+    parse_exiftool_json, parse_harvester_json, parse_maigret_json, parse_output_line,
+    parse_user_scanner_json,
 };
 use crate::registry::split_command_string;
 use crate::storage::{load_tools, save_scan, temp_scans_root};
@@ -94,7 +95,35 @@ pub async fn run_tool_scan(
 
     let (program, mut full_args) = split_command_string(&tool.executable)?;
     full_args.extend(tool.default_args.clone());
-    full_args.extend(args.clone());
+
+    // If Maigret is invoked with `-a` / `--all-sites`, omit `--top-sites <N>`
+    let effective_args: Vec<String> = if tool.id == "maigret"
+        && args.iter().any(|a| a == "-a" || a == "--all-sites")
+    {
+        let mut filtered = Vec::with_capacity(args.len());
+        let mut skip_next = false;
+        for a in &args {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if a == "--top-sites" {
+                skip_next = true;
+                continue;
+            }
+            filtered.push(a.clone());
+        }
+        filtered
+    } else {
+        args.clone()
+    };
+    full_args.extend(effective_args);
+
+    // Optional output directory flag (e.g. Maigret `--folderoutput <scan_tmp_dir>`)
+    if let Some(ref dir_flag) = tool.output_dir_flag {
+        full_args.push(dir_flag.clone());
+        full_args.push(scan_tmp_dir.to_string_lossy().to_string());
+    }
 
     // Optional output file flag (e.g. theHarvester `-f <path>`, user-scanner `-o <path>`)
     let output_file_path: Option<PathBuf> =
@@ -313,6 +342,9 @@ pub async fn run_tool_scan(
                         parse_user_scanner_json(&raw)
                     }
                 }
+                ParserType::MaigretJson => {
+                    read_maigret_reports(&scan_tmp_dir, &trimmed_target)
+                }
                 _ => Vec::new(),
             };
 
@@ -408,6 +440,24 @@ fn read_report_json(output_path: &Option<PathBuf>) -> Option<String> {
         }
     }
     None
+}
+
+/// Reads all Maigret `--json simple` report files (`report_*_simple.json`) generated
+/// inside `scan_tmp_dir` (supporting recursive scans that produce multiple report files).
+fn read_maigret_reports(dir: &PathBuf, queried_username: &str) -> Vec<ScanResult> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("json") {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                all.extend(parse_maigret_json(&raw, queried_username));
+            }
+        }
+    }
+    all
 }
 
 #[tauri::command]

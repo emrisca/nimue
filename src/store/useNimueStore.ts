@@ -73,6 +73,7 @@ interface NimueState {
 
   tools: ToolDefinition[];
   selectedToolId: string;
+  prefillTarget: string | null;
   appDataPath: string;
 
   // Active scan state
@@ -98,6 +99,8 @@ interface NimueState {
   setTerminalOpen: (open: boolean) => void;
   toggleTerminal: () => void;
   setSelectedToolId: (toolId: string) => void;
+  prefillScan: (toolId: string, target: string) => void;
+  consumePrefillTarget: () => void;
 
   initialize: () => Promise<void>;
   refreshHistory: () => Promise<void>;
@@ -133,6 +136,7 @@ export const useNimueStore = create<NimueState>((set, get) => ({
 
   tools: [FALLBACK_SHERLOCK],
   selectedToolId: "sherlock",
+  prefillTarget: null,
   appDataPath: "",
 
   activeScanId: null,
@@ -155,6 +159,13 @@ export const useNimueStore = create<NimueState>((set, get) => ({
   setTerminalOpen: (open) => set({ terminalOpen: open }),
   toggleTerminal: () => set((s) => ({ terminalOpen: !s.terminalOpen })),
   setSelectedToolId: (toolId) => set({ selectedToolId: toolId }),
+  prefillScan: (toolId, target) =>
+    set({
+      selectedToolId: toolId,
+      prefillTarget: target,
+      activeView: "scan",
+    }),
+  consumePrefillTarget: () => set({ prefillTarget: null }),
 
   initialize: async () => {
     if (!tauri.isTauriRuntime()) {

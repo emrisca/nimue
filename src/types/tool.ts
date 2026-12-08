@@ -11,7 +11,8 @@ export type ParserType =
   | "csv_line"
   | "exiftool_json"
   | "harvester_json"
-  | "user_scanner_json";
+  | "user_scanner_json"
+  | "maigret_json";
 
 export interface FlagDefinition {
   id: string;
@@ -35,6 +36,7 @@ export interface ToolDefinition {
   target_flag?: string | null;
   output_file_flag?: string | null;
   output_file_name?: string | null;
+  output_dir_flag?: string | null;
   default_args: string[];
   version_args: string[];
   target_placeholder: string;

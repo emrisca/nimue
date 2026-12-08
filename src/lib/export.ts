@@ -11,10 +11,11 @@ function escapeCsvField(value: string): string {
 }
 
 export function resultsToCsv(results: ScanResult[]): string {
-  const header = ["category", "site", "value_or_url", "status"].join(",");
+  const header = ["category", "tags", "site", "value_or_url", "status"].join(",");
   const rows = results.map((r) =>
     [
       escapeCsvField(r.category ?? ""),
+      escapeCsvField((r.tags ?? []).join("; ")),
       escapeCsvField(r.site),
       escapeCsvField(r.url),
       escapeCsvField(r.status),
@@ -33,12 +34,24 @@ export function resultsToJson(
       tool: meta.toolName,
       exported_at: meta.exportedAt,
       count: results.length,
-      results: results.map(({ category, site, url, status }) => ({
-        ...(category ? { category } : {}),
-        site,
-        url,
-        status,
-      })),
+      results: results.map(({ category, tags, site, url, status, metadata }) => {
+        let parsedMeta: unknown = undefined;
+        if (metadata) {
+          try {
+            parsedMeta = JSON.parse(metadata);
+          } catch {
+            parsedMeta = metadata;
+          }
+        }
+        return {
+          ...(category ? { category } : {}),
+          ...(tags && tags.length > 0 ? { tags } : {}),
+          site,
+          url,
+          status,
+          ...(parsedMeta !== undefined ? { metadata: parsedMeta } : {}),
+        };
+      }),
     },
     null,
     2

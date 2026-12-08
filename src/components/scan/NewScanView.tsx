@@ -30,6 +30,8 @@ export function NewScanView() {
     tools,
     selectedToolId,
     setSelectedToolId,
+    prefillTarget,
+    consumePrefillTarget,
     scanStatus,
     scanStartedAt,
     scanDurationMs,
@@ -64,6 +66,15 @@ export function NewScanView() {
   const [extraFlags, setExtraFlags] = useState("");
   const [elapsedMs, setElapsedMs] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Consume prefilled target (e.g. from Maigret Recursive Discoveries banner)
+  useEffect(() => {
+    if (prefillTarget) {
+      setTarget(prefillTarget);
+      consumePrefillTarget();
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [prefillTarget, consumePrefillTarget]);
 
   // Initialize default flag values when switching tools
   useEffect(() => {
@@ -166,6 +177,9 @@ export function NewScanView() {
       ...selectedTool.default_args,
       ...builtArgs,
     ];
+    if (selectedTool.output_dir_flag) {
+      parts.push(selectedTool.output_dir_flag, "<tmp>");
+    }
     if (selectedTool.output_file_flag) {
       parts.push(
         selectedTool.output_file_flag,
@@ -457,6 +471,32 @@ export function NewScanView() {
                           }
                           className="w-full h-8 px-2.5 rounded-md bg-bg border border-border text-[13px] font-mono text-white placeholder:text-muted/60 outline-none focus:border-brand transition-colors duration-150"
                         />
+                        {flag.id === "top_sites" && (
+                          <div className="flex items-center gap-1 pt-0.5">
+                            {[100, 500, 1000].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                disabled={isRunning}
+                                onClick={() =>
+                                  setFlagValues((prev) => ({
+                                    ...prev,
+                                    [flag.id]: preset,
+                                    all_sites: false,
+                                  }))
+                                }
+                                className={`px-1.5 py-0.5 rounded-sm font-mono text-[10px] border transition-colors duration-150 ${
+                                  Number(flagValues[flag.id]) === preset &&
+                                  !flagValues.all_sites
+                                    ? "bg-brand/20 border-brand/50 text-brand"
+                                    : "border-border text-muted hover:text-white"
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>

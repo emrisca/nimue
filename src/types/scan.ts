@@ -2,12 +2,21 @@ import type { ResultView } from "./tool";
 
 export type ScanStatus = "running" | "completed" | "canceled" | "failed";
 
+export interface MaigretProfileMetadata {
+  ids: Record<string, string>;
+  links?: string[];
+  discovered_usernames?: string[];
+  http_status?: number | null;
+  rank?: number | null;
+}
+
 export interface ScanResult {
   id: string;
   site: string;
   url: string;
   status: string;
   category?: string | null;
+  tags?: string[];
   metadata?: string | null;
 }
 
