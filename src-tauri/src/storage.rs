@@ -39,6 +39,30 @@ pub fn load_tools(app: &AppHandle) -> Result<Vec<ToolDefinition>, String> {
     if tools.is_empty() {
         tools = default_tools();
         save_tools(app, &tools)?;
+        return Ok(tools);
+    }
+
+    // Migrate deprecated Sherlock <0.16 flags (--no-txt, --tor) from older tools.json files
+    let mut migrated = false;
+    for tool in &mut tools {
+        if tool.id == "sherlock" {
+            if tool.default_args.iter().any(|a| a == "--no-txt") {
+                tool.default_args.retain(|a| a != "--no-txt");
+                if !tool.default_args.iter().any(|a| a == "--no-color") {
+                    tool.default_args.push("--no-color".to_string());
+                }
+                migrated = true;
+            }
+            if tool.supported_flags.iter().any(|f| f.flag == "--tor") {
+                if let Some(default_sherlock) = default_tools().into_iter().find(|t| t.id == "sherlock") {
+                    tool.supported_flags = default_sherlock.supported_flags;
+                    migrated = true;
+                }
+            }
+        }
+    }
+    if migrated {
+        let _ = save_tools(app, &tools);
     }
 
     Ok(tools)
