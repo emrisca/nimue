@@ -5,13 +5,15 @@ Linear's design system is defined by precision, density, and a distinctly dark-f
 
 ## Colors
 
-### Primary Palette
+### Primary Palette (Dark Linear / DesignMD)
 | Token | Hex | Usage |
 |-------|-----|-------|
 | `color-brand` | `#5E6AD2` | Primary actions, active states |
-| `color-bg` | `#171723` | App background |
-| `color-surface` | `#2C2C35` | Cards, sidebars |
-| `color-text` | `#FFFFFF` | Primary text |
+| `color-bg` | `#08090A` | App background canvas |
+| `color-sidebar` | `#0F1011` | Sidebar, charcoal panels |
+| `color-surface` | `#141516` | Elevated cards, inputs |
+| `color-border` | `#23252A` | Hairline borders |
+| `color-text` | `#F7F8F8` | Primary text |
 | `color-muted` | `#8A8F98` | Secondary text |
 
 ### Semantic Colors

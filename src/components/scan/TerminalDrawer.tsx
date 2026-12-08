@@ -73,7 +73,7 @@ export function TerminalDrawer({
 
       {/* Log Stream */}
       {open && (
-        <div className="h-48 overflow-y-auto px-3 py-2 bg-[#12121C] border-t border-border font-mono text-[13px] leading-[1.5]">
+        <div className="h-48 overflow-y-auto px-3 py-2 bg-[#050506] border-t border-border font-mono text-[13px] leading-[1.5]">
           {logs.length === 0 ? (
             <div className="text-muted text-[12px]">
               Waiting for subprocess output...

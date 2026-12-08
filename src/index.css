@@ -4,10 +4,11 @@
 
 :root {
   --color-brand: #5E6AD2;
-  --color-bg: #171723;
-  --color-sidebar: #1C1C28;
-  --color-surface: #2C2C35;
-  --color-text: #FFFFFF;
+  --color-bg: #08090A;
+  --color-sidebar: #0F1011;
+  --color-surface: #141516;
+  --color-border: #23252A;
+  --color-text: #F7F8F8;
   --color-muted: #8A8F98;
   --color-urgent: #F2994A;
   --color-high: #EB5757;
@@ -27,8 +28,8 @@ body,
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: #171723;
-  color: #FFFFFF;
+  background-color: #08090A;
+  color: #F7F8F8;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 14px;
   line-height: 1.5;
